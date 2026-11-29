@@ -40,7 +40,7 @@ describe('exportMyData', () => {
     expect(await exportMyData()).toEqual({ ok: false, message: 'Não foi possível exportar. Erro 500' });
   });
 
-  it('resposta sem as tabelas (corpo interrompido) não grava arquivo', async () => {
+  it('JSON sem as tabelas não grava arquivo', async () => {
     vi.mocked(api.exportMyData).mockResolvedValue({} as never);
     expect(await exportMyData()).toEqual({ ok: false, message: 'Não foi possível exportar. Resposta incompleta do servidor. Tente de novo.' });
     expect(saveJson).not.toHaveBeenCalled();

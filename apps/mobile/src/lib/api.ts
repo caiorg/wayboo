@@ -62,6 +62,10 @@ export class LocalSaveError extends Error {}
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/** Resposta 2xx cujo corpo não é JSON: conexão caiu na leitura, timeout ou página HTML no lugar da API. */
+const unreadableResponse = () =>
+  new ApiError(0, 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL em Ajustes.');
+
 /** `baseUrl` vem de quem chama: o token só vai para o servidor em que foi registrado. */
 async function send<T>(
   baseUrl: string,
@@ -76,7 +80,8 @@ async function send<T>(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res: Response;
-  let data: { error?: string };
+  // `undefined` quando o corpo não pôde ser lido como JSON.
+  let data: { error?: string } | undefined;
   try {
     res = await fetch(`${baseUrl}${path}`, {
       method,
@@ -90,7 +95,7 @@ async function send<T>(
       signal: ctrl.signal,
     });
     // O corpo pode chegar depois dos cabeçalhos: o timeout vale até terminar a leitura.
-    data = (await res.json().catch(() => ({}))) as { error?: string };
+    data = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
   } catch {
     throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL em Ajustes.`);
   } finally {
@@ -98,14 +103,17 @@ async function send<T>(
   }
   if (!res.ok) {
     const retryAfter = res.status === 429 ? (res.headers?.get('retry-after') ?? null) : null;
-    throw new ApiError(res.status, data.error ?? `Erro ${res.status}`, retryAfter);
+    throw new ApiError(res.status, data?.error ?? `Erro ${res.status}`, retryAfter);
+  }
+  if (data === undefined) {
+    // 204 não tem corpo; os outros 2xx sem JSON legível não podem virar sucesso vazio.
+    if (res.status === 204) return {} as T;
+    throw unreadableResponse();
   }
   return data as T;
 }
 
 const currentUrl = () => normalizeApiUrl(useSettings.getState().apiUrl);
-
-const incompleteResponse = () => new ApiError(0, 'Resposta incompleta do servidor. Tente de novo.');
 
 /** O AsyncStorage carrega depois do primeiro render; sem esperar, o app registraria um usuário novo. */
 async function hydrated(): Promise<void> {
@@ -304,19 +312,10 @@ export const api = {
   reroute: (tripId: string, planId: string, routeIndex: number) =>
     request<{ seq: number }>('POST', `/trips/${tripId}/reroute`, { planId, routeIndex }),
   finishTrip: (tripId: string) => request<FinishTripResponse>('POST', `/trips/${tripId}/finish`, {}),
-  // `send` devolve `{}` quando o corpo de um 2xx não pode ser lido (conexão caiu no meio da leitura).
-  // Aqui isso vira erro: uma lista vazia apagaria os alertas do mapa, e um voto `{}` pareceria aceito.
-  alerts: async (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) => {
-    const r = await request<{ alerts?: RoadAlert[] }>('GET', `/alerts?minLat=${b.minLat}&minLon=${b.minLon}&maxLat=${b.maxLat}&maxLon=${b.maxLon}`);
-    if (!Array.isArray(r.alerts)) throw incompleteResponse();
-    return { alerts: r.alerts };
-  },
+  alerts: (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) =>
+    request<{ alerts: RoadAlert[] }>('GET', `/alerts?minLat=${b.minLat}&minLon=${b.minLon}&maxLat=${b.maxLat}&maxLon=${b.maxLon}`),
   report: (type: RoadAlert['type'], p: LatLon) => request<RoadAlert>('POST', '/alerts', { type, lat: p.lat, lon: p.lon }),
-  vote: async (id: string, up: boolean) => {
-    const a = await request<Partial<RoadAlert>>('POST', `/alerts/${id}/vote`, { up });
-    if (typeof a.id !== 'string') throw incompleteResponse();
-    return a as RoadAlert;
-  },
+  vote: (id: string, up: boolean) => request<RoadAlert>('POST', `/alerts/${id}/vote`, { up }),
   insights: () => request<Insights>('GET', '/insights'),
   narrative: () => request<{ text: string | null; provider: string }>('POST', '/insights/narrative', {}, 40000, true),
   privacy: () => request<Privacy>('GET', '/privacy'),

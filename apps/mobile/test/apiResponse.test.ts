@@ -38,22 +38,38 @@ describe('leitura da resposta', () => {
       ),
     );
     let settled = false;
-    const p = api.exportMyData().finally(() => (settled = true));
+    // A leitura abortada não vira sucesso vazio. O `expect` vem antes dos timers para a rejeição não ficar sem tratamento.
+    const rejected = expect(api.exportMyData().finally(() => (settled = true))).rejects.toMatchObject({ status: 0 });
     await vi.advanceTimersByTimeAsync(29999);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    // A leitura abortada cai no mesmo fallback de corpo inválido; `exportMyData` em exportData.ts recusa o `{}`.
-    await expect(p).resolves.toEqual({});
+    await rejected;
   });
 
-  it('alertas: corpo ilegível numa resposta 200 vira erro, não lista vazia', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok(async () => ({}))));
-    await expect(api.alerts({ minLat: 0, minLon: 0, maxLat: 1, maxLon: 1 })).rejects.toMatchObject({ status: 0 });
+  // `res.json()` rejeita: conexão caiu no meio do corpo ou o servidor mandou HTML com status 200.
+  const unreadable = () => ok(async () => Promise.reject(new SyntaxError('Unexpected token <')));
+  const calls: [string, () => Promise<unknown>][] = [
+    ['alertas', () => api.alerts({ minLat: 0, minLon: 0, maxLat: 1, maxLon: 1 })],
+    ['voto', () => api.vote('a1', true)],
+    ['sugestões', () => api.suggestions({ lat: 0, lon: 0 })],
+    ['plano', () => api.plan({ origin: { lat: 0, lon: 0 }, destination: { lat: 1, lon: 1 } } as never)],
+    ['insights', () => api.insights()],
+    ['exportação', () => api.exportMyData()],
+    ['health', () => api.health()],
+  ];
+  it.each(calls)('%s: corpo ilegível numa resposta 200 vira erro, não sucesso vazio', async (_, call) => {
+    vi.stubGlobal('fetch', vi.fn(async () => unreadable()));
+    await expect(call()).rejects.toMatchObject({ status: 0, message: expect.stringContaining('Resposta inválida ou incompleta') });
   });
 
-  it('voto: corpo ilegível numa resposta 200 vira erro, não confirmação', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok(async () => ({}))));
-    await expect(api.vote('a1', true)).rejects.toMatchObject({ status: 0 });
+  it('204 sem corpo continua resolvendo', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(api.revokeDevice('d1')).resolves.toEqual({});
+  });
+
+  it('erro HTTP com corpo ilegível usa o status', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502, json: () => Promise.reject(new SyntaxError('x')) }) as unknown as Response));
+    await expect(api.exportMyData()).rejects.toMatchObject({ status: 502, message: 'Erro 502' });
   });
 
   it('erro HTTP usa a mensagem do servidor', async () => {

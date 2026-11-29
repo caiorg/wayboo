@@ -22,7 +22,7 @@ export async function exportMyData(): Promise<ExportResult> {
   } catch (e) {
     return { ok: false, message: e instanceof ApiError ? `Não foi possível exportar. ${e.message}` : 'Não foi possível exportar.' };
   }
-  // Corpo interrompido ou que não é JSON chega como `{}`: não grava um arquivo vazio nem sobrescreve o anterior.
+  // JSON válido sem as tabelas (servidor de outra versão): não grava um arquivo vazio nem sobrescreve o anterior.
   if (!isExport(data)) return { ok: false, message: 'Não foi possível exportar. Resposta incompleta do servidor. Tente de novo.' };
   try {
     await saveJson(EXPORT_FILE_NAME, JSON.stringify(data, null, 2));
