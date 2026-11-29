@@ -42,3 +42,6 @@ yarn-error.*
 
 # copiado de maplibre-gl pelo postinstall
 /public/maplibre-gl-worker.mjs
+
+# vínculo local com o projeto da Vercel (vercel link)
+.vercel
