@@ -8,7 +8,7 @@ import {
   type ManeuverIcon,
   type NavState,
 } from '@wayboo/core';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { Card, Chip, Icon, IconButton, T, type IconName } from './ui';
@@ -189,18 +189,20 @@ export function NavBottomBar({
   onReport,
   onMute,
   onStop,
+  onLayout,
 }: {
   nav: NavState | null;
   muted: boolean;
   onReport: () => void;
   onMute: () => void;
   onStop: () => void;
+  onLayout?: (e: LayoutChangeEvent) => void;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const pace = nav?.paceRatio ?? 1;
   return (
-    <View style={[styles.bottomWrap, { paddingBottom: insets.bottom + 10 }]} pointerEvents="box-none">
+    <View style={[styles.bottomWrap, { paddingBottom: insets.bottom + 10 }]} pointerEvents="box-none" onLayout={onLayout}>
       {nav?.speedLimitKmh != null ? (
         <SpeedLimit limitKmh={nav.speedLimitKmh} speedKmh={nav.speedKmh} over={nav.overSpeedLimit} />
       ) : null}

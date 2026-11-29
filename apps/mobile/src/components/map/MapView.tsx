@@ -24,7 +24,7 @@ function loadGlyphImages(): Promise<Record<string, ImageEntry>> {
 }
 
 /** Implementação nativa (iOS/Android). A versão web fica em MapView.web.tsx. */
-export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress }: MapViewProps) {
+export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress, attributionInset }: MapViewProps) {
   const cameraRef = useRef<CameraRef>(null);
   const sources = useMemo(() => buildSources(data), [data]);
   const layers = useMemo(() => layerSpecs(theme), [theme]);
@@ -59,7 +59,7 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
       mapStyle={theme.mapStyle}
       logo={false}
       attribution
-      attributionPosition={{ bottom: 8, left: 8 }}
+      attributionPosition={{ bottom: Math.round(attributionInset?.bottom ?? 0) + 8, left: Math.round(attributionInset?.left ?? 0) + 8 }}
       compass={false}
       onLongPress={(e) => onLongPress?.({ lon: e.nativeEvent.lngLat[0], lat: e.nativeEvent.lngLat[1] })}
       onRegionWillChange={(e) => {

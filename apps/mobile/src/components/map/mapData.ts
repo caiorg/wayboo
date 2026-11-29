@@ -35,6 +35,11 @@ export interface MapViewProps {
   onUserPan?: () => void;
   /** Toque num marcador de alerta. `id` é o alerta mostrado no marcador; o grupo sai de `groupIdsOf`. */
   onAlertPress?: (id: string) => void;
+  /**
+   * Espaço em pt que a atribuição deixa livre: acima dos painéis de baixo, à direita do painel lateral e à esquerda
+   * da coluna de botões. `right` só vale na web; no nativo a atribuição é um botão "i" no canto esquerdo.
+   */
+  attributionInset?: { bottom: number; left: number; right: number };
 }
 
 export const SOURCE = { routes: 'routes', alerts: 'alerts', spots: 'spots', points: 'points' } as const;
