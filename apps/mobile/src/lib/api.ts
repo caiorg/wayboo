@@ -312,10 +312,18 @@ export const api = {
   reroute: (tripId: string, planId: string, routeIndex: number) =>
     request<{ seq: number }>('POST', `/trips/${tripId}/reroute`, { planId, routeIndex }),
   finishTrip: (tripId: string) => request<FinishTripResponse>('POST', `/trips/${tripId}/finish`, {}),
-  alerts: (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) =>
-    request<{ alerts: RoadAlert[] }>('GET', `/alerts?minLat=${b.minLat}&minLon=${b.minLon}&maxLat=${b.maxLat}&maxLon=${b.maxLon}`),
+  // JSON válido sem o formato esperado também vira erro: uma lista ausente quebraria o mapa, e um voto `{}` pareceria aceito.
+  alerts: async (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) => {
+    const r = await request<{ alerts?: RoadAlert[] }>('GET', `/alerts?minLat=${b.minLat}&minLon=${b.minLon}&maxLat=${b.maxLat}&maxLon=${b.maxLon}`);
+    if (!Array.isArray(r.alerts)) throw unreadableResponse();
+    return { alerts: r.alerts };
+  },
   report: (type: RoadAlert['type'], p: LatLon) => request<RoadAlert>('POST', '/alerts', { type, lat: p.lat, lon: p.lon }),
-  vote: (id: string, up: boolean) => request<RoadAlert>('POST', `/alerts/${id}/vote`, { up }),
+  vote: async (id: string, up: boolean) => {
+    const a = await request<Partial<RoadAlert>>('POST', `/alerts/${id}/vote`, { up });
+    if (typeof a.id !== 'string') throw unreadableResponse();
+    return a as RoadAlert;
+  },
   insights: () => request<Insights>('GET', '/insights'),
   narrative: () => request<{ text: string | null; provider: string }>('POST', '/insights/narrative', {}, 40000, true),
   privacy: () => request<Privacy>('GET', '/privacy'),

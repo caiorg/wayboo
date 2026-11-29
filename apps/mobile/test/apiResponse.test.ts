@@ -62,6 +62,16 @@ describe('leitura da resposta', () => {
     await expect(call()).rejects.toMatchObject({ status: 0, message: expect.stringContaining('Resposta inválida ou incompleta') });
   });
 
+  it('alertas: JSON sem a lista numa resposta 200 vira erro, não lista vazia', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok(async () => ({}))));
+    await expect(api.alerts({ minLat: 0, minLon: 0, maxLat: 1, maxLon: 1 })).rejects.toMatchObject({ status: 0 });
+  });
+
+  it('voto: JSON sem o id numa resposta 200 vira erro, não confirmação', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok(async () => ({}))));
+    await expect(api.vote('a1', true)).rejects.toMatchObject({ status: 0 });
+  });
+
   it('204 sem corpo continua resolvendo', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
     await expect(api.revokeDevice('d1')).resolves.toEqual({});
