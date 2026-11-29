@@ -62,9 +62,23 @@ export class LocalSaveError extends Error {}
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-/** Resposta 2xx cujo corpo não é JSON: conexão caiu na leitura, timeout ou página HTML no lugar da API. */
-const unreadableResponse = () =>
-  new ApiError(0, 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL em Ajustes.');
+const UNREADABLE = 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL em Ajustes.';
+
+/** JSON válido sem o formato que a rota devolve. */
+const unreadableResponse = () => new ApiError(0, UNREADABLE);
+
+/**
+ * Resposta 2xx cujo corpo não é JSON: conexão caiu na leitura, timeout ou página HTML no lugar da API.
+ * O servidor pode já ter feito a operação; `method` e `path` dizem qual chamada recebeu o 2xx.
+ */
+export class UnreadableResponseError extends ApiError {
+  constructor(
+    public method: Method,
+    public path: string,
+  ) {
+    super(0, UNREADABLE);
+  }
+}
 
 /** `baseUrl` vem de quem chama: o token só vai para o servidor em que foi registrado. */
 async function send<T>(
@@ -108,7 +122,7 @@ async function send<T>(
   if (data === undefined) {
     // 204 não tem corpo; os outros 2xx sem JSON legível não podem virar sucesso vazio.
     if (res.status === 204) return {} as T;
-    throw unreadableResponse();
+    throw new UnreadableResponseError(method, path);
   }
   return data as T;
 }
@@ -333,7 +347,12 @@ export const api = {
   /** Apaga tudo deste usuário no servidor. O aparelho troca de token e de id; a próxima chamada registra um usuário novo. */
   deleteMyData: async () => {
     const baseUrl = currentUrl();
-    const res = await request<{ deleted: Record<string, number> }>('DELETE', '/me');
+    const res = await request<{ deleted: Record<string, number> }>('DELETE', '/me').catch((e: unknown) => {
+      // 2xx do próprio `DELETE /me` com corpo ilegível: o servidor já apagou, e a identidade troca do mesmo jeito.
+      // Um corpo ilegível no registro do aparelho, antes do `DELETE`, continua sendo erro.
+      if (e instanceof UnreadableResponseError && e.method === 'DELETE' && e.path === '/me') return { deleted: {} };
+      throw e;
+    });
     useSettings.getState().resetIdentity(baseUrl);
     // Sem esperar, fechar o app agora restauraria o id antigo, e o servidor o adotaria de novo.
     await settingsSaved().catch(() => {

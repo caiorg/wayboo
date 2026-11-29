@@ -110,6 +110,39 @@ beforeEach(() => {
 });
 
 describe('apagar os dados', () => {
+  /** Responde 200 com HTML na `route`, depois de o servidor falso processar o pedido. */
+  const htmlOn = (server: ReturnType<typeof fakeServer>, route: string) =>
+    vi.fn(async (url: string, init: RequestInit) => {
+      const res = await server.fetch(url, init);
+      return `${init.method} ${new URL(url).pathname}` === route ? new Response('<html></html>', { status: 200 }) : res;
+    });
+
+  it('2xx com corpo ilegível no DELETE /me troca a identidade', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', htmlOn(server, 'DELETE /me'));
+    const { api } = await import('../src/lib/api');
+    const { normalizeApiUrl, useSettings } = await import('../src/lib/store');
+    const url = normalizeApiUrl(useSettings.getState().apiUrl);
+    await api.privacy();
+    const before = useSettings.getState().userId;
+
+    await expect(api.deleteMyData()).resolves.toEqual({ deleted: {} });
+    expect(useSettings.getState().userId).not.toBe(before);
+    expect(useSettings.getState().credentials[url]).toBeUndefined();
+  });
+
+  it('2xx com corpo ilegível no registro antes do DELETE /me não troca a identidade', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', htmlOn(server, 'POST /auth/device'));
+    const { api } = await import('../src/lib/api');
+    const { useSettings } = await import('../src/lib/store');
+    const before = useSettings.getState().userId;
+
+    await expect(api.deleteMyData()).rejects.toMatchObject({ status: 0, path: '/auth/device' });
+    expect(useSettings.getState().userId).toBe(before);
+    expect(server.calls.some((c) => c.route === 'DELETE /me')).toBe(false);
+  });
+
   it('gera token e id novos e o servidor registra um usuário novo', async () => {
     const server = fakeServer();
     vi.stubGlobal('fetch', server.fetch);
