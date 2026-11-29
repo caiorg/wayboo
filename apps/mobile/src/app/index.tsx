@@ -1,7 +1,7 @@
 import type { Brief, LatLon, PlanResponse, RoadAlert, StopSuggestion, Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/map/MapView';
 import type { CameraCommand, MapData } from '@/components/map/mapData';
@@ -19,6 +19,10 @@ import { useSettings } from '@/lib/store';
 import { ALERT_LABELS, useTheme } from '@/lib/theme';
 
 const SAO_PAULO: [number, number] = [-46.6333, -23.5505];
+const SIDE_PANEL_LEFT = 12;
+const SIDE_PANEL_WIDTH = 440;
+/** Coluna dos botões redondos da direita (48 pt a 12 ou 16 pt da borda), com folga. */
+const BUTTON_COLUMN = 72;
 
 export default function MapScreen() {
   const t = useTheme();
@@ -359,6 +363,13 @@ export default function MapScreen() {
     ) : null;
 
   const panelStyle = wide ? [styles.sidePanel, { top: insets.top + 84 }] : [styles.bottomPanel, { paddingBottom: insets.bottom + 10 }];
+  // A atribuição do mapa fica logo acima do painel de baixo, ou à direita do painel lateral, sem cobrir botões nem texto.
+  const [bottomHeight, setBottomHeight] = useState(0);
+  const onBottomLayout = useCallback((e: LayoutChangeEvent) => setBottomHeight(Math.ceil(e.nativeEvent.layout.height)), []);
+  const sidePanel = wide && (!navigating || reporting || alertSheet !== null);
+  const attributionInset = sidePanel
+    ? { bottom: 0, left: SIDE_PANEL_LEFT + SIDE_PANEL_WIDTH, right: BUTTON_COLUMN }
+    : { bottom: bottomHeight, left: 0, right: BUTTON_COLUMN };
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -369,6 +380,7 @@ export default function MapScreen() {
         initialCenter={SAO_PAULO}
         onLongPress={onLongPress}
         onUserPan={() => navigating && setFollow(false)}
+        attributionInset={attributionInset}
         onAlertPress={(id) => {
           // Com o cartão de chegada aberto, a folha ficaria escondida e apareceria sozinha depois.
           if (session.status === 'arrived') return;
@@ -386,11 +398,13 @@ export default function MapScreen() {
             </View>
           ) : null}
           {reporting ? (
-            <View style={panelStyle}>
+            <View style={panelStyle} onLayout={onBottomLayout}>
               <ReportSheet accuracy={reportAccuracy} onReport={report} onClose={() => setReporting(false)} />
             </View>
           ) : alertSheet ? (
-            <View style={panelStyle}>{alertSheet}</View>
+            <View style={panelStyle} onLayout={onBottomLayout}>
+              {alertSheet}
+            </View>
           ) : (
             <NavBottomBar
               nav={session.nav}
@@ -398,6 +412,7 @@ export default function MapScreen() {
               onReport={openReport}
               onMute={toggleMute}
               onStop={() => void stopNavigation()}
+              onLayout={onBottomLayout}
             />
           )}
         </>
@@ -418,7 +433,7 @@ export default function MapScreen() {
             <IconButton icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />
           </View>
 
-          <View style={panelStyle} pointerEvents="box-none">
+          <View style={panelStyle} pointerEvents="box-none" onLayout={onBottomLayout}>
             {session.status === 'arrived' ? (
               <ArrivalCard
                 result={session.result}
@@ -491,7 +506,7 @@ const styles = StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, zIndex: 10 },
   fabs: { position: 'absolute', right: 12, gap: 10 },
   bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12 },
-  sidePanel: { position: 'absolute', left: 12, width: 440, maxHeight: '85%' },
+  sidePanel: { position: 'absolute', left: SIDE_PANEL_LEFT, width: SIDE_PANEL_WIDTH, maxHeight: '85%' },
   recenter: { position: 'absolute', right: 16 },
   toast: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
 });

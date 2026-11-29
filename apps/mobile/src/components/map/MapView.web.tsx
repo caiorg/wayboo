@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Map as MlMap, setWorkerUrl, type GeoJSONSource, type LayerSpecification, type MapMouseEvent } from 'maplibre-gl';
+import { AttributionControl, Map as MlMap, setWorkerUrl, type GeoJSONSource, type LayerSpecification, type MapMouseEvent } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ALERT_LAYERS, alertIdOf, buildSources, GLYPH_IMAGE_SIZE, layerSpecs, MAP_GLYPHS, SOURCE, type MapViewProps } from './mapData';
@@ -45,7 +45,7 @@ function loadGlyphImages(): Promise<Record<string, GlyphImage>> {
 }
 
 /** Implementação web com maplibre-gl. Mesmas camadas e fontes da versão nativa. */
-export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress }: MapViewProps) {
+export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress, attributionInset }: MapViewProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const latest = useRef({ data, theme, onLongPress, onUserPan, onAlertPress });
@@ -80,8 +80,10 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
       style: theme.mapStyle,
       center: initialCenter,
       zoom: 13,
-      attributionControl: { compact: true },
+      attributionControl: false,
     });
+    // No mesmo canto que o nativo. O botão de recentralizar fica à direita.
+    m.addControl(new AttributionControl({ compact: true }), 'bottom-left');
     map.current = m;
     m.on('style.load', () => install(m));
     m.on('contextmenu', (e: MapMouseEvent) => latest.current.onLongPress?.({ lat: e.lngLat.lat, lon: e.lngLat.lng }));
@@ -139,5 +141,18 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
     }
   }, [camera]);
 
-  return <div ref={el} style={{ position: 'absolute', inset: 0 }} />;
+  const insetBottom = Math.round(attributionInset?.bottom ?? 0);
+  const insetLeft = Math.round(attributionInset?.left ?? 0);
+  const insetRight = Math.round(attributionInset?.right ?? 0);
+  useEffect(() => {
+    const corner = el.current?.querySelector<HTMLElement>('.maplibregl-ctrl-bottom-left');
+    if (!corner) return;
+    // Com `right`, o canto ganha largura fixa e o texto aberto quebra linha em vez de passar por baixo dos botões.
+    corner.style.bottom = `${insetBottom}px`;
+    corner.style.left = `${insetLeft}px`;
+    corner.style.right = `${insetRight}px`;
+  }, [insetBottom, insetLeft, insetRight]);
+
+  // `zIndex: 0` prende o z-index 2 dos controles do maplibre dentro do mapa: os painéis por cima recebem o toque.
+  return <div ref={el} style={{ position: 'absolute', inset: 0, zIndex: 0 }} />;
 }
