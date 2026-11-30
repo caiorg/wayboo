@@ -62,6 +62,24 @@ export class LocalSaveError extends Error {}
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+const UNREADABLE = 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL em Ajustes.';
+
+/** JSON válido sem o formato que a rota devolve. */
+const unreadableResponse = () => new ApiError(0, UNREADABLE);
+
+/**
+ * Resposta 2xx cujo corpo não é JSON: conexão caiu na leitura, timeout ou página HTML no lugar da API.
+ * O servidor pode já ter feito a operação; `method` e `path` dizem qual chamada recebeu o 2xx.
+ */
+export class UnreadableResponseError extends ApiError {
+  constructor(
+    public method: Method,
+    public path: string,
+  ) {
+    super(0, UNREADABLE);
+  }
+}
+
 /** `baseUrl` vem de quem chama: o token só vai para o servidor em que foi registrado. */
 async function send<T>(
   baseUrl: string,
@@ -76,7 +94,8 @@ async function send<T>(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res: Response;
-  let data: { error?: string };
+  // `undefined` quando o corpo não pôde ser lido como JSON.
+  let data: { error?: string } | undefined;
   try {
     res = await fetch(`${baseUrl}${path}`, {
       method,
@@ -90,7 +109,7 @@ async function send<T>(
       signal: ctrl.signal,
     });
     // O corpo pode chegar depois dos cabeçalhos: o timeout vale até terminar a leitura.
-    data = (await res.json().catch(() => ({}))) as { error?: string };
+    data = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
   } catch {
     throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL em Ajustes.`);
   } finally {
@@ -98,14 +117,17 @@ async function send<T>(
   }
   if (!res.ok) {
     const retryAfter = res.status === 429 ? (res.headers?.get('retry-after') ?? null) : null;
-    throw new ApiError(res.status, data.error ?? `Erro ${res.status}`, retryAfter);
+    throw new ApiError(res.status, data?.error ?? `Erro ${res.status}`, retryAfter);
+  }
+  if (data === undefined) {
+    // 204 não tem corpo; os outros 2xx sem JSON legível não podem virar sucesso vazio.
+    if (res.status === 204) return {} as T;
+    throw new UnreadableResponseError(method, path);
   }
   return data as T;
 }
 
 const currentUrl = () => normalizeApiUrl(useSettings.getState().apiUrl);
-
-const incompleteResponse = () => new ApiError(0, 'Resposta incompleta do servidor. Tente de novo.');
 
 /** O AsyncStorage carrega depois do primeiro render; sem esperar, o app registraria um usuário novo. */
 async function hydrated(): Promise<void> {
@@ -304,17 +326,16 @@ export const api = {
   reroute: (tripId: string, planId: string, routeIndex: number) =>
     request<{ seq: number }>('POST', `/trips/${tripId}/reroute`, { planId, routeIndex }),
   finishTrip: (tripId: string) => request<FinishTripResponse>('POST', `/trips/${tripId}/finish`, {}),
-  // `send` devolve `{}` quando o corpo de um 2xx não pode ser lido (conexão caiu no meio da leitura).
-  // Aqui isso vira erro: uma lista vazia apagaria os alertas do mapa, e um voto `{}` pareceria aceito.
+  // JSON válido sem o formato esperado também vira erro: uma lista ausente quebraria o mapa, e um voto `{}` pareceria aceito.
   alerts: async (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) => {
     const r = await request<{ alerts?: RoadAlert[] }>('GET', `/alerts?minLat=${b.minLat}&minLon=${b.minLon}&maxLat=${b.maxLat}&maxLon=${b.maxLon}`);
-    if (!Array.isArray(r.alerts)) throw incompleteResponse();
+    if (!Array.isArray(r.alerts)) throw unreadableResponse();
     return { alerts: r.alerts };
   },
   report: (type: RoadAlert['type'], p: LatLon) => request<RoadAlert>('POST', '/alerts', { type, lat: p.lat, lon: p.lon }),
   vote: async (id: string, up: boolean) => {
     const a = await request<Partial<RoadAlert>>('POST', `/alerts/${id}/vote`, { up });
-    if (typeof a.id !== 'string') throw incompleteResponse();
+    if (typeof a.id !== 'string') throw unreadableResponse();
     return a as RoadAlert;
   },
   insights: () => request<Insights>('GET', '/insights'),
@@ -326,7 +347,12 @@ export const api = {
   /** Apaga tudo deste usuário no servidor. O aparelho troca de token e de id; a próxima chamada registra um usuário novo. */
   deleteMyData: async () => {
     const baseUrl = currentUrl();
-    const res = await request<{ deleted: Record<string, number> }>('DELETE', '/me');
+    const res = await request<{ deleted: Record<string, number> }>('DELETE', '/me').catch((e: unknown) => {
+      // 2xx do próprio `DELETE /me` com corpo ilegível: o servidor já apagou, e a identidade troca do mesmo jeito.
+      // Um corpo ilegível no registro do aparelho, antes do `DELETE`, continua sendo erro.
+      if (e instanceof UnreadableResponseError && e.method === 'DELETE' && e.path === '/me') return { deleted: {} };
+      throw e;
+    });
     useSettings.getState().resetIdentity(baseUrl);
     // Sem esperar, fechar o app agora restauraria o id antigo, e o servidor o adotaria de novo.
     await settingsSaved().catch(() => {
