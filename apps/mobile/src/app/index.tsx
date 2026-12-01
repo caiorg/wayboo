@@ -23,6 +23,11 @@ const SIDE_PANEL_LEFT = 12;
 const SIDE_PANEL_WIDTH = 440;
 /** Coluna dos botões redondos da direita (48 pt a 12 ou 16 pt da borda), com folga. */
 const BUTTON_COLUMN = 72;
+/** Topo da coluna (abaixo da busca), tamanho dos botões, espaço entre eles e folga do `hitSlop` e da sombra. */
+const FAB_TOP = 84;
+const FAB_SIZE = 48;
+const FAB_GAP = 10;
+const FAB_MARGIN = 6;
 
 export default function MapScreen() {
   const t = useTheme();
@@ -392,6 +397,10 @@ export default function MapScreen() {
   const attributionInset = sidePanel
     ? { bottom: 0, left: SIDE_PANEL_LEFT + SIDE_PANEL_WIDTH, right: BUTTON_COLUMN }
     : { bottom: bottomHeight, left: 0, right: BUTTON_COLUMN };
+  // No celular, o painel de baixo (folha de rotas, alertas, reporte) pode subir até a coluna da direita.
+  // A coluna mostra só os botões que cabem inteiros acima dele, de cima para baixo. Os outros somem até o painel encolher.
+  const fabRoom = height - bottomHeight - insets.top - FAB_TOP - FAB_MARGIN;
+  const fabCount = wide ? Infinity : Math.max(0, Math.floor((fabRoom + FAB_GAP) / (FAB_SIZE + FAB_GAP)));
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -444,15 +453,18 @@ export default function MapScreen() {
             <SearchPanel near={here} onPick={onPick} onAsk={(text) => void ask(text)} busy={busy} />
           </View>
 
-          <View style={[styles.fabs, { top: insets.top + 84 }]} pointerEvents="box-none">
-            <IconButton icon="brain" label="Aprendizado" onPress={() => router.push('/insights')} color={t.learn} />
-            <IconButton icon="cog-outline" label="Ajustes" onPress={() => router.push('/settings')} />
-            <IconButton
-              icon="crosshairs-gps"
-              label="Minha localização"
-              onPress={() => (here ? command({ type: 'center', center: [here.lon, here.lat], zoom: 15 }) : void startLocation())}
-            />
-            <IconButton icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />
+          <View style={[styles.fabs, { top: insets.top + FAB_TOP }]} pointerEvents="box-none">
+            {[
+              <IconButton key="learn" icon="brain" label="Aprendizado" onPress={() => router.push('/insights')} color={t.learn} />,
+              <IconButton key="settings" icon="cog-outline" label="Ajustes" onPress={() => router.push('/settings')} />,
+              <IconButton
+                key="locate"
+                icon="crosshairs-gps"
+                label="Minha localização"
+                onPress={() => (here ? command({ type: 'center', center: [here.lon, here.lat], zoom: 15 }) : void startLocation())}
+              />,
+              <IconButton key="report" icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />,
+            ].slice(0, fabCount)}
           </View>
 
           <View style={panelStyle} pointerEvents="box-none" onLayout={onBottomLayout}>
@@ -526,7 +538,7 @@ export default function MapScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, zIndex: 10 },
-  fabs: { position: 'absolute', right: 12, gap: 10 },
+  fabs: { position: 'absolute', right: 12, gap: FAB_GAP },
   bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12 },
   sidePanel: { position: 'absolute', left: SIDE_PANEL_LEFT, width: SIDE_PANEL_WIDTH, maxHeight: '85%' },
   recenter: { position: 'absolute', right: 16 },
