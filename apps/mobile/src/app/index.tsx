@@ -329,19 +329,24 @@ export default function MapScreen() {
   const navigating = session.status === 'navigating';
 
   // A lentidão de agora some do mapa quando a janela do ao vivo vence, mesmo sem GPS nem recarga de alertas.
+  // Cada disparo recalcula o prazo pelo relógio: se ele voltou e a janela ainda está aberta, reagenda.
   const [liveExpiry, setLiveExpiry] = useState(0);
+  const liveExpiredFor = useRef<number | null>(null);
   const shownPlanAt = (navigating ? session.plan : plan)?.createdAt;
   useEffect(() => {
     if (shownPlanAt == null) return;
     const ms = shownPlanAt + LIVE_WINDOW_MS + 1 - Date.now();
     if (ms <= 0) {
-      // Venceu entre o render e o efeito: recalcula agora.
-      setLiveExpiry((n) => n + 1);
+      // Uma vez por plano: venceu entre o render e o efeito, ou o timer acabou de disparar.
+      if (liveExpiredFor.current !== shownPlanAt) {
+        liveExpiredFor.current = shownPlanAt;
+        setLiveExpiry((n) => n + 1);
+      }
       return;
     }
     const timer = setTimeout(() => setLiveExpiry((n) => n + 1), ms);
     return () => clearTimeout(timer);
-  }, [shownPlanAt]);
+  }, [shownPlanAt, liveExpiry]);
 
   const mapData: MapData = useMemo(() => {
     // O plano é uma foto do momento em que foi pedido; os alertas ao redor são recarregados a cada minuto.
