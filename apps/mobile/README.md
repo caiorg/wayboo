@@ -68,6 +68,8 @@ bunx eas-cli update --branch preview --platform android --environment preview --
 
 O `--environment preview` leva o `EXPO_PUBLIC_API_URL` do EAS para o bundle. Sem ele, o app volta a chamar `localhost`.
 
+O update manual não passa pela fila do workflow e fica ativo até o próximo push na `main`. Para voltar ao código da `main` antes disso, rode o workflow sobre ela: `bunx eas-cli workflow:run .eas/workflows/preview.yml --ref main`. Para voltar a um update anterior, escolha-o em `bunx eas-cli update:republish --branch preview`.
+
 ## Abrir o app no build
 
 1. Na raiz, suba a API: `bun run api`.
