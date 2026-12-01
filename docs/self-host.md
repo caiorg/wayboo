@@ -226,8 +226,9 @@ No serviço `api` do projeto `wayboo`:
 | `RAILWAY_DOCKERFILE_PATH` | `apps/api/Dockerfile` | A imagem precisa de `packages/core`, então o build usa a raiz do repositório como contexto |
 | `PORT` | `8787` | Porta do domínio público |
 | `DB_PATH` | `/data/wayboo.db` | Banco no volume |
-| `RAILWAY_RUN_UID` | `0` | O volume monta com dono root, e a imagem roda como `node`, que não grava nele. A API roda como root no contêiner |
 | Volume | montado em `/data` | O SQLite sobrevive a deploys e pausas |
+
+O volume monta com dono root. O entrypoint da imagem sobe como root, passa a pasta e os arquivos do banco para o usuário `node` e roda a API como `node`.
 
 O plano Free põe a API para dormir depois de alguns minutos sem tráfego. A primeira requisição depois disso demora alguns segundos.
 
