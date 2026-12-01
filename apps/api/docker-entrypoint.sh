@@ -5,14 +5,15 @@ set -eu
 
 if [ "$(id -u)" = 0 ]; then
   db="${DB_PATH:-}"
-  # Só caminho absoluto: um relativo ou `:memory:` apontaria para a pasta do código.
+  # Só caminho absoluto: um relativo ou `:memory:` apontaria para a pasta do código. `-h` não segue link: `node`
+  # grava na pasta do banco e poderia apontar um `-journal` para um arquivo da imagem.
   case "$db" in
     /*)
       dir=$(dirname "$db")
       mkdir -p "$dir"
-      chown node:node "$dir"
+      chown -h node:node "$dir"
       for f in "$db" "$db-wal" "$db-shm" "$db-journal"; do
-        if [ -e "$f" ]; then chown node:node "$f"; fi
+        if [ -e "$f" ]; then chown -h node:node "$f"; fi
       done
       ;;
   esac
