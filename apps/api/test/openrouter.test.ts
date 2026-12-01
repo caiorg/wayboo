@@ -177,6 +177,13 @@ describe('validação do ambiente de IA', () => {
     expect((err as Error).message).toMatch(/AI_BASE_URL/);
     expect((err as Error).message).not.toContain(KEY);
   });
+
+  it('recusa AI_TIMEOUT_MS não numérico ou não positivo; vazio usa 15000', async () => {
+    for (const v of ['abc', '0', '-5'])
+      await expect(configWith({ AI_TIMEOUT_MS: v }), v).rejects.toThrow(/AI_TIMEOUT_MS/);
+    expect((await configWith({ AI_TIMEOUT_MS: '' })).config.ai.timeoutMs).toBe(15000);
+    expect((await configWith({ AI_TIMEOUT_MS: '30000' })).config.ai.timeoutMs).toBe(30000);
+  });
 });
 
 describe('AI_PROVIDER=openrouter no planejador', () => {

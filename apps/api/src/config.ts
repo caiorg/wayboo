@@ -10,16 +10,17 @@ const optionalText = z
   .transform((v) => v || undefined)
   .optional();
 
+/** Número finito e positivo; vazio conta como ausente. */
+const optionalPositive = optionalText.pipe(z.coerce.number<string>().positive().optional());
+
 const AiEnv = z.object({
   AI_MODEL: optionalText,
   AI_BASE_URL: optionalText.pipe(z.url().optional()),
   OPENAI_API_KEY: optionalText,
   OLLAMA_API_KEY: optionalText,
   OPENROUTER_API_KEY: optionalText,
+  AI_TIMEOUT_MS: optionalPositive,
 });
-
-/** Número finito e positivo; vazio conta como ausente. */
-const optionalPositive = optionalText.pipe(z.coerce.number<string>().positive().optional());
 
 const SuggestionEnv = z.object({
   SUGGESTION_ROUTE_MAX_AGE_MIN: optionalPositive,
@@ -168,7 +169,7 @@ export const config = {
     model: aiEnv.AI_MODEL ?? (provider === 'anthropic' ? 'claude-opus-5-5' : null),
     baseUrl: aiEnv.AI_BASE_URL ?? DEFAULT_BASE_URL[provider],
     apiKey: API_KEY[provider],
-    timeoutMs: Number(env.AI_TIMEOUT_MS ?? 15000),
+    timeoutMs: aiEnv.AI_TIMEOUT_MS ?? 15000,
   },
 };
 
