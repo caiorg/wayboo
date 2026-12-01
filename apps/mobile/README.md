@@ -46,6 +46,28 @@ Perfis do `eas.json`:
 
 O `preview` não tem o IP do Metro, então a URL da API cai em `localhost`. Defina `EXPO_PUBLIC_API_URL` nas [variáveis de ambiente do EAS](https://docs.expo.dev/eas/environment-variables/) com uma URL HTTPS. Android e iOS bloqueiam HTTP sem TLS em build release.
 
+## Atualizar o APK preview sem build (EAS Update)
+
+O app tem `expo-updates`. Cada build sai num canal (`channel` no `eas.json`), e o APK `preview` baixa ao abrir o último update publicado no branch `preview` do EAS. O update só vale para o APK com o mesmo `runtimeVersion`. A política `fingerprint` do `app.json` muda esse valor quando algo nativo muda: dependência com código nativo, plugin ou campo nativo do `app.json`.
+
+O workflow `.eas/workflows/preview.yml` roda a cada push na `main` que mexe em `apps/mobile`, `packages/core` ou `bun.lock`:
+
+1. calcula o fingerprint Android com as variáveis do ambiente `preview` do EAS;
+2. procura um build `preview` com esse fingerprint;
+3. se achar, publica o JS como update no branch `preview`. Se não achar, gera um APK novo, que entra na fila do plano Free.
+
+O update chega na abertura seguinte do app: a primeira abertura baixa o JS, e a próxima já roda com ele. Para não disparar o workflow num push, ponha `[eas skip]` na mensagem do commit.
+
+O gatilho `push` exige o repositório conectado ao projeto no Expo, em *Project settings* > *GitHub*.
+
+Para publicar um update à mão, sem esperar o merge:
+
+```bash
+bunx eas-cli update --branch preview --platform android --environment preview --message "<o que mudou>"
+```
+
+O `--environment preview` leva o `EXPO_PUBLIC_API_URL` do EAS para o bundle. Sem ele, o app volta a chamar `localhost`.
+
 ## Abrir o app no build
 
 1. Na raiz, suba a API: `bun run api`.

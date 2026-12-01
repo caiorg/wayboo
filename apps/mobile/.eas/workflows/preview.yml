@@ -1,0 +1,46 @@
+# A cada push na main que mexe no app: se já existe APK preview com o mesmo
+# fingerprint nativo, publica o JS como update no branch preview. Senão, gera
+# um APK novo. Só Android: o preview de iOS pede conta Apple paga.
+name: Preview Android
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'bun.lock'
+
+jobs:
+  fingerprint:
+    name: Fingerprint
+    type: fingerprint
+    environment: preview
+
+  get_android_build:
+    name: Procurar APK compatível
+    needs: [fingerprint]
+    type: get-build
+    params:
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+      profile: preview
+      platform: android
+
+  build_android:
+    name: Gerar APK preview
+    needs: [get_android_build]
+    if: ${{ !needs.get_android_build.outputs.build_id }}
+    type: build
+    params:
+      platform: android
+      profile: preview
+
+  publish_android_update:
+    name: Publicar update preview
+    needs: [get_android_build]
+    if: ${{ needs.get_android_build.outputs.build_id }}
+    type: update
+    environment: preview
+    params:
+      branch: preview
+      platform: android
