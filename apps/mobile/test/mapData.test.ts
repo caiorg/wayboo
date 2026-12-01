@@ -1,6 +1,6 @@
 import type { SlowSpot } from '@wayboo/core';
 import { describe, expect, it, vi } from 'vitest';
-import { buildSources, layerSpecs, LIVE_TRAFFIC_COLOR, SOURCE, type MapData } from '../src/components/map/mapData';
+import { buildSources, freshSlowSpots, layerSpecs, LIVE_TRAFFIC_COLOR, SOURCE, type MapData } from '../src/components/map/mapData';
 
 // O tema real puxa react-native e o store; o mapa só precisa das cores e ícones dos alertas.
 vi.mock('@/lib/theme', () => ({ ALERT_COLORS: {}, ALERT_ICONS: {} }));
@@ -35,6 +35,12 @@ describe('trânsito ao vivo no mapa', () => {
     expect(s.traffic.features).toEqual([]);
     expect(s.spots.features.map((f) => f.properties?.live)).toEqual([0]);
     expect(buildSources(base).spots.features).toEqual([]);
+  });
+
+  it('passada a janela do ao vivo, o plano salvo deixa de mostrar a lentidão de agora', () => {
+    const at = Date.UTC(2026, 11, 1, 15, 0);
+    expect(freshSlowSpots([typical, now], at, at + 15 * 60_000)).toEqual([typical, now]);
+    expect(freshSlowSpots([typical, now], at, at + 16 * 60_000)).toEqual([typical]);
   });
 
   it('a linha de agora fica por cima da rota, nas duas plataformas', () => {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/map/MapView';
-import type { CameraCommand, MapData } from '@/components/map/mapData';
+import { freshSlowSpots, type CameraCommand, type MapData } from '@/components/map/mapData';
 import { NavBanner, NavBottomBar } from '@/components/NavHud';
 import { AlertSheet, ArrivalCard, ReportSheet, SuggestionCard } from '@/components/Panels';
 import { RouteSheet } from '@/components/RouteSheet';
@@ -336,7 +336,9 @@ export default function MapScreen() {
       return {
         routes: [{ id: session.route.id, coords: session.route.geometry, selected: true }],
         alerts: alerts(session.plan),
-        slowSpots: session.plan?.routes.find((r) => r.route.id === session.route?.id)?.slowSpots ?? [],
+        slowSpots: session.plan
+          ? freshSlowSpots(session.plan.routes.find((r) => r.route.id === session.route?.id)?.slowSpots ?? [], session.plan.createdAt, Date.now())
+          : [],
         destination: session.plan?.destination ?? null,
         stops: session.stops.filter((x) => !x.visited),
         puck: session.nav ? { lat: session.nav.snapped[1], lon: session.nav.snapped[0], heading: lastHeading.current } : null,
@@ -345,7 +347,7 @@ export default function MapScreen() {
     return {
       routes: plan ? plan.routes.map((r, i) => ({ id: r.route.id, coords: r.route.geometry, selected: i === selected })) : [],
       alerts: alerts(plan),
-      slowSpots: plan?.routes[selected]?.slowSpots ?? [],
+      slowSpots: plan ? freshSlowSpots(plan.routes[selected]?.slowSpots ?? [], plan.createdAt, Date.now()) : [],
       destination: plan?.destination ?? null,
       stops,
       puck: here ? { ...here, heading: fix?.heading ?? null, accuracy: fix?.accuracy ?? null } : null,

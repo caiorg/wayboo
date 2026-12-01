@@ -1,4 +1,4 @@
-import type { Coord, LatLon, RoadAlert, SlowSpot } from '@wayboo/core';
+import { LIVE_WINDOW_MS, type Coord, type LatLon, type RoadAlert, type SlowSpot } from '@wayboo/core';
 import type { FeatureCollection } from 'geojson';
 import { ALERT_SEVERITY, groupAlerts, severityRank } from '@/lib/alertGroups';
 import { metersToPixelsAtZoom22 } from '@/lib/gpsAccuracy';
@@ -71,6 +71,14 @@ const countGlyph = (n: number) => (n > 9 ? 'numeric-9-plus' : `numeric-${n}`);
 export const MAP_GLYPHS: Record<string, string> = Object.fromEntries(
   [...Object.values(ALERT_ICONS), 'alert', ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map(countGlyph)].map((g) => [glyphImage(g), g]),
 );
+
+/**
+ * Pontos lentos de um plano para o mapa. O plano é uma foto do momento em que foi pedido: passada a janela do
+ * ao vivo, a lentidão medida naquele momento já não é "agora" e sai. Os pontos típicos ficam.
+ */
+export function freshSlowSpots(spots: SlowSpot[], planCreatedAt: number, now: number): SlowSpot[] {
+  return now - planCreatedAt <= LIVE_WINDOW_MS ? spots : spots.filter((s) => !s.live);
+}
 
 export function buildSources(data: MapData): Record<keyof typeof SOURCE, FeatureCollection> {
   // Alternativas primeiro: a selecionada é desenhada por cima.

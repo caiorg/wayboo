@@ -1,6 +1,7 @@
 import {
   formatDurationPtBR,
   IntentSchema,
+  LIVE_WINDOW_MS,
   STOP_CATEGORIES,
   type Brief,
   type Insights,
@@ -178,7 +179,17 @@ export function heuristicBrief(plan: PlanResponse, timeZone: string): Brief {
   };
 }
 
-export async function briefPlan(plan: PlanResponse, timeZone: string, tradeoffs: string[], log: Log, provider?: Ai): Promise<Brief> {
+/**
+ * Tira os pontos lentos de agora de um plano salvo há mais tempo que a janela do ao vivo:
+ * o brief pode ser pedido depois, e a lentidão medida naquele momento já não vale como "agora".
+ */
+export function withoutStaleLive(plan: PlanResponse, now: number): PlanResponse {
+  if (now - plan.createdAt <= LIVE_WINDOW_MS) return plan;
+  return { ...plan, routes: plan.routes.map((r) => ({ ...r, slowSpots: r.slowSpots.filter((s) => !s.live) })) };
+}
+
+export async function briefPlan(saved: PlanResponse, timeZone: string, tradeoffs: string[], log: Log, provider?: Ai): Promise<Brief> {
+  const plan = withoutStaleLive(saved, Date.now());
   const payload = briefPayload(plan, timeZone, tradeoffs);
   const ai = await tryLlm(async (p) => {
     const out = await p.generateObject({
