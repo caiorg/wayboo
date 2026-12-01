@@ -8,12 +8,14 @@ import {
   departureOptions,
   distanceToPolyline,
   estimateSegment,
+  liveAlpha,
   localTime,
   matchPlace,
   PLACE_KIND_LABEL,
   pointAlong,
   predictEta,
   routeFeatures,
+  sliceAlong,
   statKey,
   utility,
   type AlertType,
@@ -21,6 +23,7 @@ import {
   type HolidayCalendar,
   type HolidayRegion,
   type KnownPlace,
+  type LiveTraffic,
   type Place,
   type PlannedRoute,
   type PlanRequestSchema,
@@ -66,6 +69,16 @@ function alertsOnRoute(route: Route, alerts: RoadAlert[]): RoadAlert[] {
   return alerts.filter((a) => distanceToPolyline(route.geometry, cum, [a.lon, a.lat]).offsetM < 35);
 }
 
+/** Rótulo dos pontos lentos medidos agora, no lugar do dia e horário típicos. */
+const LIVE_SPOT_LABEL = 'Agora';
+
+/**
+ * Trechos da rota com o tempo pelo menos 1,5x o do roteador.
+ * Onde há ao vivo publicado e o trecho é alcançado dentro do horizonte dele, vale o medido agora, também quando
+ * flui bem: o histórico do trecho não aparece. O resto usa o histórico do horário em que o trecho é alcançado.
+ * Pontos típicos a menos de 300 m viram um só. Os de agora só se juntam quando os trechos são contíguos, porque o
+ * `path` deles é desenhado sobre a rota e não pode cobrir o que flui entre eles.
+ */
 function slowSpots(
   route: Route,
   segDur: number[],
@@ -74,35 +87,41 @@ function slowSpots(
   calendar: HolidayCalendar,
   user: StatsMap,
   crowd: StatsMap,
+  live: LiveTraffic,
 ): SlowSpot[] {
   const lt = localTime(departAt, timeZone, calendar);
   const cum = cumulativeDistances(route.geometry);
-  const spots: (SlowSpot & { endM: number })[] = [];
+  const spots: (SlowSpot & { startM: number; endM: number })[] = [];
   let elapsed = 0;
   route.segments.forEach((s, i) => {
     const bin = Math.floor(((lt.minuteOfDay + elapsed / 60) % 1440) / 30);
+    const entryAt = departAt + elapsed * 1000;
     elapsed += segDur[i] ?? s.baseDurationS;
     if (s.baseDurationS < 4) return;
-    const e = estimateSegment(s.key, lt.dayType, bin, user, crowd, departAt);
-    const factor = Math.exp(e.mean);
-    if (factor < 1.5 || e.userW + e.crowdW < 2) return;
+    const seg = live.segments.get(s.key);
+    const measured = seg && liveAlpha(seg, entryAt, live.at) > 0 ? seg : null;
+    let spot: { factor: number; observations: number; when: string };
+    if (measured) {
+      spot = { factor: Math.exp(measured.mean), observations: measured.users, when: LIVE_SPOT_LABEL };
+    } else {
+      const e = estimateSegment(s.key, lt.dayType, bin, user, crowd, departAt);
+      if (e.userW + e.crowdW < 2) return;
+      spot = { factor: Math.exp(e.mean), observations: Math.round(e.userW + e.crowdW), when: `${DAY_TYPE_LABEL[lt.dayType]}, ${binLabel(bin)}` };
+    }
+    if (spot.factor < 1.5) return;
     const last = spots[spots.length - 1];
-    if (last && s.startM - last.endM < 300) {
-      last.factor = Math.max(last.factor, factor);
+    if (last && last.live === !!measured && s.startM - last.endM < (measured ? 1 : 300)) {
+      last.factor = Math.max(last.factor, spot.factor);
+      last.observations = Math.max(last.observations, spot.observations);
       last.endM = s.endM;
       return;
     }
     const mid = pointAlong(route.geometry, cum, (s.startM + s.endM) / 2);
-    spots.push({
-      lat: mid[1],
-      lon: mid[0],
-      factor,
-      observations: Math.round(e.userW + e.crowdW),
-      when: `${DAY_TYPE_LABEL[lt.dayType]}, ${binLabel(bin)}`,
-      endM: s.endM,
-    });
+    spots.push({ lat: mid[1], lon: mid[0], ...spot, live: !!measured, startM: s.startM, endM: s.endM });
   });
-  return spots.map(({ endM: _, ...rest }) => rest);
+  return spots.map(({ startM, endM, ...rest }) =>
+    rest.live ? { ...rest, path: sliceAlong(route.geometry, cum, startM, endM) } : rest,
+  );
 }
 
 function familiarity(route: Route, user: StatsMap): number {
@@ -213,7 +232,7 @@ export function evaluatePlan(
   // Trânsito dos últimos 15 min; no ETA perde efeito para saídas e trechos mais distantes de agora.
   const now = Date.now();
   // Sem a medida de quem pede, que não conta para o mínimo de usuários.
-  const live = { segments: aggregateLive(loadLiveObservations(segKeys, now), now, config.liveTrafficMinUsers, userId), at: now };
+  const live: LiveTraffic = { segments: aggregateLive(loadLiveObservations(segKeys, now), now, config.liveTrafficMinUsers, userId), at: now };
   const places = getPlaces(userId);
   const originPlace = matchPlace(places, req.origin.lat, req.origin.lon);
   const destinationPlace = matchPlace(places, req.destination.lat, req.destination.lon);
@@ -246,7 +265,7 @@ export function evaluatePlan(
     probability: probs[i]!,
     familiarity: d.familiarity,
     alerts: d.alerts,
-    slowSpots: slowSpots(d.route, d.eta.segmentDurationsS, departAt, req.timeZone, calendar, user, crowd),
+    slowSpots: slowSpots(d.route, d.eta.segmentDurationsS, departAt, req.timeZone, calendar, user, crowd, live),
     tags: [],
   }));
   tagRoutes(planned);

@@ -52,13 +52,17 @@ export type User = { userId: string; token: string };
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** Chamadas autenticadas à API. `app` é lido na hora da chamada porque o teste o cria no `beforeAll`. */
+/** IP de origem distinto por registro: os testes não esbarram no limite de `POST /auth/device` por IP (`rate-limit.test.ts`). */
+let deviceSeq = 0;
+const nextDeviceIp = () => `10.${(++deviceSeq >> 16) & 255}.${(deviceSeq >> 8) & 255}.${deviceSeq & 255}`;
+
 export function client(app: () => App, route: Route) {
   const [lon0, lat0] = route.geometry[0]!;
   const [lon1, lat1] = route.geometry[route.geometry.length - 1]!;
 
   async function register(): Promise<User> {
     const token = randomBytes(32).toString('base64url');
-    const res = await app().inject({ method: 'POST', url: '/auth/device', payload: { token } });
+    const res = await app().inject({ method: 'POST', url: '/auth/device', remoteAddress: nextDeviceIp(), payload: { token } });
     return { ...res.json<{ userId: string }>(), token };
   }
 

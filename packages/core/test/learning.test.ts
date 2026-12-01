@@ -26,6 +26,7 @@ import {
   rerouteRequest,
   routeFeatures,
   simulateDrive,
+  sliceAlong,
   statKey,
   tradeoffs,
   updatePreferences,
@@ -97,6 +98,23 @@ describe('geo', () => {
     const h = geohash(-23.5614, -46.6559, 7);
     const c = geohashCenter(h);
     expect(haversine(c, [-46.6559, -23.5614])).toBeLessThan(120);
+  });
+
+  it('sliceAlong recorta a polyline entre duas distâncias', () => {
+    const line: Coord[] = [
+      [0, 0],
+      [0.001, 0],
+      [0.002, 0],
+      [0.003, 0],
+    ];
+    const cum = cumulativeDistances(line);
+    const part = sliceAlong(line, cum, cum[1]! / 2, cum[2]! + 1);
+    expect(part).toHaveLength(4);
+    expect(part[0]![0]).toBeCloseTo(0.0005, 6);
+    expect(part[1]).toEqual([0.001, 0]);
+    expect(part[2]).toEqual([0.002, 0]);
+    expect(part[3]![0]).toBeGreaterThan(0.002);
+    expect(sliceAlong(line, cum, -50, cum[3]! + 50)).toEqual(line);
   });
 
   it('localTime respeita fuso e tipo de dia', () => {

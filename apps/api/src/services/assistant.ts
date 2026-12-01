@@ -292,6 +292,7 @@ export function insights(userId: string): Insights {
         factor: Math.exp(stat.mean),
         observations: Math.round(stat.w),
         when: `${DAY_TYPE_LABEL[dayType as keyof typeof DAY_TYPE_LABEL]}, ${binLabel(Number(bin))}`,
+        live: false,
       };
     });
 

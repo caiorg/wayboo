@@ -1,5 +1,6 @@
 import { simulateDrive, type PlanResponse } from '@wayboo/core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { heuristicBrief, withoutStaleLive } from '../src/ai/planner';
 import { buildApp } from '../src/app';
 import { db, purgeExpiredTraces } from '../src/db';
 import { client, makeRoute, TZ, type User } from './helpers';
@@ -60,6 +61,30 @@ describe('trânsito ao vivo', () => {
     const after = etaOf(await plan(observer));
     expect(after.durationS).toBeGreaterThan(before.durationS * 1.25);
     expect(after.factors.find((f) => f.kind === 'live')?.deltaS).toBeGreaterThan(0);
+  });
+
+  it('com o ao vivo publicado, a rota traz o trecho lento de agora para o mapa', async () => {
+    for (let i = 0; i < 3; i++) await driving(true);
+    vi.setSystemTime(Date.now() + 15_000);
+    const p = await plan(await register());
+    const spots = p.routes[0]!.slowSpots;
+    expect(spots.length).toBeGreaterThan(0);
+    for (const s of spots) {
+      expect(s).toMatchObject({ live: true, when: 'Agora', observations: 3 });
+      expect(s.factor).toBeCloseTo(2, 0);
+      expect(s.path!.length).toBeGreaterThanOrEqual(2);
+    }
+    expect(heuristicBrief(p, TZ).warnings).toContain(`Lentidão agora, ${spots[0]!.factor.toFixed(1)}x o normal`);
+    // Brief pedido depois da janela do ao vivo: a lentidão de agora sai do plano salvo.
+    expect(withoutStaleLive(p, p.createdAt + 15 * MIN)).toBe(p);
+    expect(withoutStaleLive(p, p.createdAt + 16 * MIN).routes[0]!.slowSpots).toEqual([]);
+  });
+
+  it('sem o ao vivo publicado, a rota não traz trecho lento de agora', async () => {
+    await driving(true);
+    await driving(true);
+    const p = await plan(await register());
+    expect(p.routes[0]!.slowSpots).toEqual([]);
   });
 
   it('quem consulta não conta para o mínimo', async () => {

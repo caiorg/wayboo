@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Coord } from './geo';
 import type { PlaceKind } from './learning/routine';
 import type { Tradeoff } from './learning/preferences';
 import type { HolidayRegion } from './learning/holidays';
@@ -36,8 +37,14 @@ export interface SlowSpot {
   lon: number;
   /** multiplicador típico sobre o tempo base (ex.: 1,8 = 80% mais lento) */
   factor: number;
+  /** Peso das observações do histórico, ou usuários distintos medidos nos últimos 15 min quando `live`. */
   observations: number;
+  /** Faixa de dia e horário típica, ou "Agora" quando `live`. */
   when: string;
+  /** true quando a lentidão vem do trânsito ao vivo publicado (`aggregateLive`), não do histórico. */
+  live: boolean;
+  /** Só no ao vivo: o trecho lento da rota, para desenhar sobre a linha. */
+  path?: Coord[];
 }
 
 export interface PlannedRoute {
