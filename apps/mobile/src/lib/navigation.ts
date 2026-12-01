@@ -21,6 +21,7 @@ import { api, ApiError } from './api';
 import { BACKGROUND_LOCATION_SUPPORTED, startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
 import { useLocationStore } from './location';
 import { normalizeApiUrl, useSettings } from './store';
+import { activateVoiceAudio, deactivateVoiceAudio } from './voiceAudioSession';
 
 type Status = 'idle' | 'navigating' | 'arrived';
 
@@ -197,9 +198,15 @@ function speak(text: string) {
   const gen = ++speechGen;
   speakingSince = Date.now();
   const done = () => {
-    if (gen === speechGen) speakingSince = null;
+    if (gen !== speechGen) return;
+    speakingSince = null;
+    void deactivateVoiceAudio();
   };
-  void voiceFor(INSTRUCTION_LANGUAGE).then((id) => {
+  void (async () => {
+    const id = await voiceFor(INSTRUCTION_LANGUAGE);
+    if (gen !== speechGen) return;
+    if (!canSpeak()) return done();
+    await activateVoiceAudio();
     if (gen !== speechGen) return;
     if (!canSpeak()) return done();
     Speech.stop();
@@ -211,7 +218,18 @@ function speak(text: string) {
       onStopped: done,
       onError: done,
     });
-  });
+  })();
+}
+
+/** Corta a fala em curso e descarta a pendente. A sessão de áudio só desativa depois do corte e se nada voltou a falar. */
+function silence() {
+  const gen = ++speechGen;
+  speakingSince = null;
+  void Promise.resolve(Speech.stop())
+    .catch(() => {})
+    .then(() => {
+      if (gen === speechGen) void deactivateVoiceAudio();
+    });
 }
 
 const currentApiUrl = () => normalizeApiUrl(useSettings.getState().apiUrl);
@@ -276,9 +294,7 @@ function cleanup() {
   simTimer = null;
   flushTimer = null;
   navigator = null;
-  speechGen++;
-  speakingSince = null;
-  Speech.stop();
+  silence();
   releaseKeepAwake();
 }
 
@@ -474,11 +490,7 @@ export async function stopNavigation(): Promise<void> {
 
 export function toggleMute() {
   const muted = !useNavSession.getState().muted;
-  if (muted) {
-    speechGen++;
-    speakingSince = null;
-    Speech.stop();
-  }
+  if (muted) silence();
   useNavSession.setState({ muted });
 }
 

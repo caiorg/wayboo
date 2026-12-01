@@ -8,6 +8,7 @@ import { useLocationStore } from '../src/lib/location';
 import { startBackgroundLocation, stopBackgroundLocation } from '../src/lib/backgroundLocation';
 import { api, ApiError } from '../src/lib/api';
 import { useSettings } from '../src/lib/store';
+import { activateVoiceAudio, deactivateVoiceAudio } from '../src/lib/voiceAudioSession';
 
 const mocks = vi.hoisted(() => ({
   announcement: null as string | null,
@@ -92,6 +93,10 @@ vi.mock('../src/lib/store', async () => {
     useSettings: create(() => ({ voice: false, avoidTolls: false, avoidHighways: false, backgroundNav: true, apiUrl: 'https://api.wayboo.app' })),
   };
 });
+vi.mock('../src/lib/voiceAudioSession', () => ({
+  activateVoiceAudio: vi.fn(async () => {}),
+  deactivateVoiceAudio: vi.fn(async () => {}),
+}));
 vi.mock('../src/lib/backgroundLocation', () => ({
   get BACKGROUND_LOCATION_SUPPORTED() {
     return mocks.bgSupported;
@@ -387,6 +392,87 @@ describe('voz da navegação', () => {
     useLocationStore.setState({ fix: { ...fix, t: 2 } });
     await settle();
     expect(Speech.speak).toHaveBeenCalledWith('Vire à esquerda', expect.objectContaining({ language: 'pt-BR', voice: 'Luciana', rate: 1.02 }));
+  });
+});
+
+describe('sessão de áudio da voz', () => {
+  const fix = { t: 1, lat: -23.5, lon: -46.6 };
+  const activateAudio = vi.mocked(activateVoiceAudio);
+  const deactivateAudio = vi.mocked(deactivateVoiceAudio);
+  const lastSpeech = () => vi.mocked(Speech.speak).mock.calls.at(-1)![1]!;
+
+  async function speakOnce(text = 'Vire à direita') {
+    useSettings.setState({ voice: true });
+    useLocationStore.setState({ fix });
+    mocks.announcement = text;
+    await startNavigation(plan, 0, false);
+    await settle();
+  }
+
+  it('ativa a sessão antes de falar e desativa no fim da fala', async () => {
+    await speakOnce();
+    expect(activateAudio).toHaveBeenCalledTimes(1);
+    expect(activateAudio.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(Speech.speak).mock.invocationCallOrder[0]!);
+    expect(deactivateAudio).not.toHaveBeenCalled();
+    lastSpeech().onDone!();
+    expect(deactivateAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it('a fala cortada por outra não desativa a sessão da seguinte', async () => {
+    await speakOnce();
+    const first = lastSpeech();
+    mocks.announcement = 'Vire à esquerda';
+    useLocationStore.setState({ fix: { ...fix, t: 2 } });
+    await settle();
+    expect(Speech.speak).toHaveBeenCalledTimes(2);
+    first.onStopped!();
+    expect(deactivateAudio).not.toHaveBeenCalled();
+    lastSpeech().onDone!();
+    expect(deactivateAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it('parar a navegação durante a ativação não fala', async () => {
+    let release!: () => void;
+    activateAudio.mockReturnValueOnce(new Promise((r) => (release = r)));
+    useSettings.setState({ voice: true });
+    useLocationStore.setState({ fix });
+    mocks.announcement = 'Vire à direita';
+    await startNavigation(plan, 0, false);
+    await settle();
+    await stopNavigation();
+    release();
+    await settle();
+    expect(Speech.speak).not.toHaveBeenCalled();
+  });
+
+  it('desativa depois de cortar a fala ao parar a navegação', async () => {
+    await speakOnce();
+    await stopNavigation();
+    await settle();
+    expect(deactivateAudio).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(Speech.stop).mock.invocationCallOrder.at(-1)).toBeLessThan(deactivateAudio.mock.invocationCallOrder[0]!);
+  });
+
+  it('desativa ao ligar o mudo', async () => {
+    await speakOnce();
+    toggleMute();
+    await settle();
+    expect(deactivateAudio).toHaveBeenCalledTimes(1);
+    toggleMute();
+  });
+
+  it('não desativa se outra fala começou enquanto a anterior era cortada', async () => {
+    let stopped!: () => void;
+    await speakOnce();
+    vi.mocked(Speech.stop).mockReturnValueOnce(new Promise((r) => (stopped = r)));
+    toggleMute();
+    toggleMute();
+    mocks.announcement = 'Vire à esquerda';
+    useLocationStore.setState({ fix: { ...fix, t: 2 } });
+    await settle();
+    stopped();
+    await settle();
+    expect(deactivateAudio).not.toHaveBeenCalled();
   });
 });
 
