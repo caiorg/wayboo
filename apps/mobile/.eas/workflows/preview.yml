@@ -11,6 +11,12 @@ on:
       - 'packages/core/**'
       - 'bun.lock'
 
+# Uma execução por vez, para um update antigo não terminar depois de um novo.
+# Na fila fica só a mais recente: o commit dela já contém os anteriores.
+concurrency:
+  group: preview-android
+  queue: single
+
 jobs:
   fingerprint:
     name: Fingerprint
