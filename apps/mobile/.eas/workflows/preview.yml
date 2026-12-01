@@ -25,6 +25,9 @@ jobs:
       fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
       profile: preview
       platform: android
+      # Push que chega com um APK compatível ainda na fila espera por ele e
+      # publica o update, em vez de gastar outro build do plano Free.
+      wait_for_in_progress: true
 
   build_android:
     name: Gerar APK preview

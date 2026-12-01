@@ -53,7 +53,7 @@ O app tem `expo-updates`. Cada build sai num canal (`channel` no `eas.json`), e 
 O workflow `.eas/workflows/preview.yml` roda a cada push na `main` que mexe em `apps/mobile`, `packages/core` ou `bun.lock`:
 
 1. calcula o fingerprint Android com as variáveis do ambiente `preview` do EAS;
-2. procura um build `preview` com esse fingerprint;
+2. procura um build `preview` com esse fingerprint. Se um build compatível ainda estiver na fila ou rodando, espera por ele;
 3. se achar, publica o JS como update no branch `preview`. Se não achar, gera um APK novo, que entra na fila do plano Free.
 
 O update chega na abertura seguinte do app: a primeira abertura baixa o JS, e a próxima já roda com ele. Para não disparar o workflow num push, ponha `[eas skip]` na mensagem do commit.
