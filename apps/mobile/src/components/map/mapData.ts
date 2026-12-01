@@ -42,8 +42,11 @@ export interface MapViewProps {
   attributionInset?: { bottom: number; left: number; right: number };
 }
 
-/** No nativo, as fontes são desenhadas nesta ordem: `traffic` vem depois de `routes` para ficar sobre a linha. */
-export const SOURCE = { routes: 'routes', traffic: 'traffic', alerts: 'alerts', spots: 'spots', points: 'points' } as const;
+/**
+ * No nativo, as fontes são desenhadas nesta ordem, e as camadas de cada uma vão juntas. A web segue a ordem de
+ * `layerSpecs`, então as duas precisam bater: `spots` fica sob a rota e `traffic` sobre ela.
+ */
+export const SOURCE = { spots: 'spots', routes: 'routes', traffic: 'traffic', alerts: 'alerts', points: 'points' } as const;
 
 /** Camadas que respondem ao toque num marcador de alerta. */
 export const ALERT_LAYERS = ['alerts-dot', 'alerts-icon', 'alerts-badge', 'alerts-badge-count'];
@@ -161,6 +164,7 @@ export function layerSpecs(theme: Theme) {
   const badgeOffset = ['interpolate', ['linear'], ['zoom'], 10, ['literal', [7, -7]], 16, ['literal', [10, -10]]];
   return [
     {
+      // Halo sob a rota: a linha azul continua visível por cima do vermelho/laranja.
       id: 'spots-heat',
       source: SOURCE.spots,
       type: 'circle' as const,
