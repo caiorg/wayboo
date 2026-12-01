@@ -226,13 +226,17 @@ No serviço `api` do projeto `wayboo`:
 | `RAILWAY_DOCKERFILE_PATH` | `apps/api/Dockerfile` | A imagem precisa de `packages/core`, então o build usa a raiz do repositório como contexto |
 | `PORT` | `8787` | Porta do domínio público |
 | `DB_PATH` | `/data/wayboo.db` | Banco no volume |
+| `TRUST_PROXY` | `100.64.0.0/10` | A borda do Railway conecta na API por essa faixa (CGNAT), que `uniquelocal` não cobre |
+| `CLIENT_IP_HEADER` | `x-real-ip` | A borda grava o IP do cliente em `X-Real-IP` e descarta o valor enviado pelo cliente |
 | Volume | montado em `/data` | O SQLite sobrevive a deploys e pausas |
 
 O volume monta com dono root. O entrypoint da imagem sobe como root, passa a pasta e os arquivos do banco para o usuário `node` e roda a API como `node`.
 
 O plano Free põe a API para dormir depois de alguns minutos sem tráfego. A primeira requisição depois disso demora alguns segundos.
 
-O serviço ainda não define `TRUST_PROXY`. Sem ele, a API vê o endereço do proxy do Railway no lugar do IP do cliente, e todos os aparelhos dividem o limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora). Não use `uniquelocal` nem um IP fixo sem confirmar de onde o proxy do Railway conecta: um valor largo demais deixa o cliente forjar o `X-Forwarded-For` e trocar de balde. Para conferir a configuração, registre aparelhos de duas redes diferentes e veja que só uma delas recebe 429 ao estourar o limite.
+O limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora) conta por IP do cliente. A borda do Railway passa por um nó de POP antes do proxy da região, e só depois chega à API, vinda de `100.64.0.0/10`. Ela reescreve os cabeçalhos e descarta o que o cliente mandou: `X-Forwarded-For` fica `<cliente>, <nó do POP>` e `X-Real-IP` fica `<cliente>`. Com só `TRUST_PROXY`, o Fastify pega o último IP não confiável do `X-Forwarded-For`, que é o nó do POP, e todos os clientes atendidos pelo mesmo POP dividem o balde. Por isso o serviço também define `CLIENT_IP_HEADER=x-real-ip`. Não confie no IP de um POP: os nós mudam, e a lista ficaria desatualizada sem aviso.
+
+Para conferir, registre aparelhos de duas redes diferentes e veja que só uma delas recebe 429 ao estourar o limite. Um `X-Real-IP` ou `X-Forwarded-For` forjado na requisição não troca o balde.
 
 Para publicar a versão local, rode na raiz:
 

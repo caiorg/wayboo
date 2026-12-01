@@ -40,7 +40,7 @@ import {
 } from './db';
 import { geocode, reverseGeocode } from './providers/geo-services';
 import { HttpError } from './providers/http';
-import { fixedWindowLimiter, ipKey } from './rate-limit';
+import { clientIpOf, fixedWindowLimiter, ipKey } from './rate-limit';
 import { assistant, insights, suggestions } from './services/assistant';
 import { plan } from './services/planning';
 import { addSamples, finishTrip, rerouteTrip, startTrip } from './services/trips';
@@ -143,6 +143,8 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
     if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
   });
 
+  const clientIp = clientIpOf(config.trustProxy, config.clientIpHeader);
+
   // Cada pedido com chave do usuário chama o provedor com a chave recebida. Sem limite, a API vira um verificador de
   // chaves alheias: o 422 diz se a chave vale, tem crédito e acessa o modelo. Tokens de aparelho são baratos, por isso
   // também por IP.
@@ -152,7 +154,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   const aiOf = (req: FastifyRequest, userId: string) => {
     const byok = byokOf(req.headers);
     if (!byok) return undefined;
-    const waitS = byokPerUser(userId) ?? byokPerIp(ipKey(req.ip));
+    const waitS = byokPerUser(userId) ?? byokPerIp(ipKey(clientIp(req)));
     if (waitS) throw new HttpError(429, `Muitas chamadas com a chave de IA própria. Tente de novo em ${waitS} s.`);
     return byokProvider(byok);
   };
@@ -168,7 +170,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   const { max, windowMs } = config.authDeviceRateLimit;
   const deviceLimit = max > 0 ? fixedWindowLimiter(max, windowMs) : null;
   const limitDevice = async (req: FastifyRequest, reply: FastifyReply) => {
-    const retryAfterS = deviceLimit?.(ipKey(req.ip));
+    const retryAfterS = deviceLimit?.(ipKey(clientIp(req)));
     if (!retryAfterS) return;
     return reply.status(429).header('retry-after', String(retryAfterS)).send({ error: 'Muitos registros deste endereço; tente mais tarde' });
   };

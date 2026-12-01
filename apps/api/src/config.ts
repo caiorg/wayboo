@@ -66,7 +66,8 @@ function isProxyAddr(s: string): boolean {
  * Limite de `POST /auth/device` por IP. Vazio usa o padrão; `AUTH_DEVICE_RATE_LIMIT=0` desliga.
  * `TRUST_PROXY` lista, separados por vírgula, os proxies cujo `X-Forwarded-For` vale; vazio não confia em ninguém.
  * `true` e contagem de saltos não são aceitos: o primeiro confiaria no cabeçalho forjado pelo cliente, e o Fastify 5
- * ignora o segundo.
+ * ignora o segundo. `CLIENT_IP_HEADER` (ex.: `x-real-ip`) é o cabeçalho com o IP do cliente que o proxy grava; vale só
+ * em conexões vindas de um endereço de `TRUST_PROXY`.
  */
 const RateLimitEnv = z.object({
   AUTH_DEVICE_RATE_LIMIT: optionalText.transform((v) => (v === undefined ? 30 : Number(v))).pipe(z.number().int().nonnegative()),
@@ -78,6 +79,17 @@ const RateLimitEnv = z.object({
     ctx.addIssue({ code: 'custom', message: 'use uma lista de IPs, CIDRs ou faixas (loopback, linklocal, uniquelocal)' });
     return z.NEVER;
   }),
+  CLIENT_IP_HEADER: optionalText.pipe(
+    z
+      .string()
+      .regex(/^[A-Za-z0-9-]+$/)
+      .transform((v) => v.toLowerCase())
+      .optional(),
+  ),
+}).refine((e) => !e.CLIENT_IP_HEADER || e.TRUST_PROXY, {
+  // Sem proxy confiável, qualquer cliente mandaria o cabeçalho com o IP que quisesse.
+  path: ['CLIENT_IP_HEADER'],
+  message: 'exige TRUST_PROXY',
 });
 
 const rateLimitEnv = parseEnv(RateLimitEnv);
@@ -149,6 +161,8 @@ export const config = {
   regionalHolidays: holidayEnv.REGIONAL_HOLIDAYS !== 'off',
   /** Repassado ao `trustProxy` do Fastify; define de onde vem `req.ip`. */
   trustProxy: rateLimitEnv.TRUST_PROXY,
+  /** Cabeçalho com o IP do cliente, lido só em conexões de um proxy de `trustProxy`. */
+  clientIpHeader: rateLimitEnv.CLIENT_IP_HEADER,
   ai: {
     provider,
     model: aiEnv.AI_MODEL ?? (provider === 'anthropic' ? 'claude-opus-5-5' : null),

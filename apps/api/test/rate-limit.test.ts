@@ -97,6 +97,25 @@ describe('limite de registro em POST /auth/device', () => {
     for (let i = 0; i < 40; i++) expect((await post(a)).statusCode).toBe(200);
   });
 
+  it('com CLIENT_IP_HEADER usa o IP do cabeçalho vindo de um proxy confiável', async () => {
+    // Borda do Railway: conecta de 100.64.0.0/10 e grava o cliente em X-Real-IP; o fim do XFF é o nó da borda.
+    const a = await appWith({ ...LIMIT, TRUST_PROXY: '100.64.0.0/10', CLIENT_IP_HEADER: 'X-Real-IP' });
+    const edge = { 'x-forwarded-for': '198.51.100.7, 84.17.44.226', 'x-real-ip': '198.51.100.7' };
+    await exhaust(a, '100.64.0.3', edge);
+    expect((await post(a, '100.64.0.5', edge)).statusCode).toBe(429);
+    // Outro cliente atrás do mesmo nó da borda tem balde próprio.
+    expect((await post(a, '100.64.0.3', { ...edge, 'x-real-ip': '198.51.100.8' })).statusCode).toBe(200);
+  });
+
+  it('ignora CLIENT_IP_HEADER vindo de fora dos proxies confiáveis', async () => {
+    const a = await appWith({ ...LIMIT, TRUST_PROXY: '100.64.0.0/10', CLIENT_IP_HEADER: 'x-real-ip' });
+    await exhaust(a, '203.0.113.1', { 'x-real-ip': '198.51.100.7' });
+    expect((await post(a, '203.0.113.1', { 'x-real-ip': '198.51.100.9' })).statusCode).toBe(429);
+    // Valor que não é IP cai no endereço da conexão.
+    await exhaust(a, '100.64.0.3', { 'x-real-ip': 'lixo' });
+    expect((await post(a, '100.64.0.3', { 'x-real-ip': 'lixo' })).statusCode).toBe(429);
+  });
+
   it('recusa configuração inválida', async () => {
     await expect(appWith({ AUTH_DEVICE_RATE_LIMIT: '-1' })).rejects.toThrow(/AUTH_DEVICE_RATE_LIMIT/);
     await expect(appWith({ AUTH_DEVICE_RATE_WINDOW_MIN: '0' })).rejects.toThrow(/AUTH_DEVICE_RATE_WINDOW_MIN/);
@@ -104,6 +123,12 @@ describe('limite de registro em POST /auth/device', () => {
     await expect(appWith({ TRUST_PROXY: 'true' })).rejects.toThrow(/TRUST_PROXY/);
     await expect(appWith({ TRUST_PROXY: '1' })).rejects.toThrow(/TRUST_PROXY/);
     await expect(appWith({ TRUST_PROXY: '10.0.0.0/99' })).rejects.toThrow(/TRUST_PROXY/);
+  });
+
+  it('recusa CLIENT_IP_HEADER sem TRUST_PROXY ou com nome inválido', async () => {
+    // Sem proxy confiável, o cabeçalho viria de qualquer cliente.
+    await expect(appWith({ CLIENT_IP_HEADER: 'x-real-ip' })).rejects.toThrow(/CLIENT_IP_HEADER/);
+    await expect(appWith({ TRUST_PROXY: 'uniquelocal', CLIENT_IP_HEADER: 'x real ip' })).rejects.toThrow(/CLIENT_IP_HEADER/);
   });
 });
 
