@@ -23,9 +23,10 @@ COPY packages/core packages/core
 COPY apps/api apps/api
 # Volumes nomeados herdam o dono destas pastas na primeira montagem.
 RUN mkdir -p /data /srv/map && chown node:node /data /srv/map
-USER node
+# Sem `USER node`: o entrypoint sobe como root, ajusta o dono do banco e troca para `node`.
 WORKDIR /app/apps/api
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+ENTRYPOINT ["/app/apps/api/docker-entrypoint.sh"]
 CMD ["/app/node_modules/.bin/tsx", "src/server.ts"]
