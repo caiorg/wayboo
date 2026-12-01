@@ -93,7 +93,8 @@ export async function parseIntent(text: string, log: Log, provider?: Ai): Promis
 
 const BRIEF_SYSTEM = `Você é o copiloto de um app de navegação. Recebe rotas candidatas com ETA base do roteador
 e ETA aprendido com o histórico do motorista (trânsito típico por trecho e horário, efeito do clima, rotina),
-mais alertas da comunidade, pontos de lentidão recorrentes e as preferências aprendidas.
+mais alertas da comunidade, pontos de lentidão recorrentes, lentidão medida agora por outros motoristas
+e as preferências aprendidas.
 Escolha a melhor rota para ESTE motorista e explique em português do Brasil.
 Regras:
 - Use somente os dados fornecidos. Não invente acidentes, obras ou números.
@@ -101,7 +102,7 @@ Regras:
 - recommendedIndex: índice da rota escolhida. Em geral é a recomendação do modelo; troque só com motivo claro nos dados.
 - headline: até 70 caracteres, direto (ex.: "Vá pela Marginal: 24 min, 6 a menos que pela Rebouças").
 - explanation: no máximo 2 frases curtas com o porquê.
-- warnings: só riscos concretos presentes nos dados (alertas, chuva, lentidão recorrente). Lista vazia se nada.
+- warnings: só riscos concretos presentes nos dados (alertas, chuva, lentidão recorrente ou agora). Lista vazia se nada.
 - departureAdvice: só se sair em outro horário economizar 3 min ou mais, ou se houver horário de chegada; senão null.`;
 
 const BriefAiSchema = z.object({
@@ -141,7 +142,8 @@ function briefPayload(plan: PlanResponse, timeZone: string, tradeoffs: string[])
       fracaoRodovia: Number(r.route.highwayShare.toFixed(2)),
       familiaridade: Number(r.familiarity.toFixed(2)),
       alertas: r.alerts.map((a) => a.type),
-      lentidaoRecorrente: r.slowSpots.map((s) => `${s.when}: ${s.factor.toFixed(1)}x mais lento`),
+      lentidaoRecorrente: r.slowSpots.filter((s) => !s.live).map((s) => `${s.when}: ${s.factor.toFixed(1)}x mais lento`),
+      lentidaoAgora: r.slowSpots.filter((s) => s.live).map((s) => `${s.factor.toFixed(1)}x mais lento`),
       probabilidadeDeEscolha: Number(r.probability.toFixed(2)),
       tags: r.tags,
     })),
@@ -156,7 +158,9 @@ export function heuristicBrief(plan: PlanResponse, timeZone: string): Brief {
   const alertCount = best.alerts.length;
   if (alertCount) warnings.push(`${alertCount} alerta(s) da comunidade nesta rota`);
   if (plan.context.rain) warnings.push(`${plan.context.weather?.description ?? 'Chuva'}: dirija com cautela`);
-  for (const s of best.slowSpots.slice(0, 2)) warnings.push(`Lentidão recorrente (${s.when}), ${s.factor.toFixed(1)}x o normal`);
+  for (const s of best.slowSpots.slice(0, 2)) {
+    warnings.push(s.live ? `Lentidão agora, ${s.factor.toFixed(1)}x o normal` : `Lentidão recorrente (${s.when}), ${s.factor.toFixed(1)}x o normal`);
+  }
   const now = plan.departures[0];
   const better = plan.departures.reduce((a, b) => (b.durationS < a.durationS ? b : a), now ?? { departAt: 0, durationS: Infinity, p90S: 0 });
   const saves = now ? (now.durationS - better.durationS) / 60 : 0;

@@ -42,7 +42,8 @@ export interface MapViewProps {
   attributionInset?: { bottom: number; left: number; right: number };
 }
 
-export const SOURCE = { routes: 'routes', alerts: 'alerts', spots: 'spots', points: 'points' } as const;
+/** No nativo, as fontes são desenhadas nesta ordem: `traffic` vem depois de `routes` para ficar sobre a linha. */
+export const SOURCE = { routes: 'routes', traffic: 'traffic', alerts: 'alerts', spots: 'spots', points: 'points' } as const;
 
 /** Camadas que respondem ao toque num marcador de alerta. */
 export const ALERT_LAYERS = ['alerts-dot', 'alerts-icon', 'alerts-badge', 'alerts-badge-count'];
@@ -52,6 +53,9 @@ export function alertIdOf(features: readonly { properties?: Record<string, unkno
   const id = features?.find((f) => typeof f.properties?.id === 'string')?.properties?.id;
   return typeof id === 'string' ? id : null;
 }
+
+/** Cor da lentidão medida agora no mapa. */
+export const LIVE_TRAFFIC_COLOR = '#DC2626';
 
 /** Lado, em px lógicos, das imagens de glifo registradas no mapa. As camadas escalam com `icon-size`. */
 export const GLYPH_IMAGE_SIZE = 24;
@@ -97,11 +101,20 @@ export function buildSources(data: MapData): Record<keyof typeof SOURCE, Feature
         geometry: { type: 'Point', coordinates: [g.lon, g.lat] },
       })),
     },
+    // Trechos lentos agora (ao vivo publicado), desenhados sobre a rota.
+    traffic: {
+      type: 'FeatureCollection',
+      features: data.slowSpots.flatMap((s) =>
+        s.live && s.path && s.path.length >= 2
+          ? [{ type: 'Feature' as const, properties: { factor: s.factor }, geometry: { type: 'LineString' as const, coordinates: s.path } }]
+          : [],
+      ),
+    },
     spots: {
       type: 'FeatureCollection',
       features: data.slowSpots.map((s) => ({
         type: 'Feature',
-        properties: { factor: s.factor },
+        properties: { factor: s.factor, live: s.live ? 1 : 0 },
         geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
       })),
     },
@@ -145,8 +158,9 @@ export function layerSpecs(theme: Theme) {
       type: 'circle' as const,
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 10, 16, 34],
-        'circle-color': '#F97316',
-        'circle-opacity': 0.22,
+        // Vermelho para a lentidão medida agora, laranja para a típica do horário.
+        'circle-color': ['case', ['==', ['get', 'live'], 1], LIVE_TRAFFIC_COLOR, '#F97316'],
+        'circle-opacity': ['case', ['==', ['get', 'live'], 1], 0.3, 0.22],
         'circle-blur': 0.6,
       },
     },
@@ -168,6 +182,16 @@ export function layerSpecs(theme: Theme) {
       paint: {
         'line-color': ['case', sel, theme.primary, theme.routeAlt],
         'line-width': ['interpolate', ['linear'], ['zoom'], 10, ['case', sel, 4.5, 3], 16, ['case', sel, 10, 6.5]],
+      },
+    },
+    {
+      id: 'traffic-live',
+      source: SOURCE.traffic,
+      type: 'line' as const,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': LIVE_TRAFFIC_COLOR,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 16, 7],
       },
     },
     {

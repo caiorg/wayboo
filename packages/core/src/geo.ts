@@ -146,6 +146,15 @@ export function pointAlong(coords: Coord[], cum: number[], alongM: number): Coor
   return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
 }
 
+/** Pedaço da polyline entre `fromM` e `toM` ao longo dela, com as pontas interpoladas. */
+export function sliceAlong(coords: Coord[], cum: number[], fromM: number, toM: number): Coord[] {
+  const total = cum[cum.length - 1] ?? 0;
+  const a = Math.max(0, Math.min(fromM, total));
+  const b = Math.max(a, Math.min(toM, total));
+  const inner = coords.filter((_, i) => cum[i]! > a && cum[i]! < b);
+  return [pointAlong(coords, cum, a), ...inner, pointAlong(coords, cum, b)];
+}
+
 /** Distância mínima de um ponto até a polyline (sem janela). */
 export function distanceToPolyline(coords: Coord[], cum: number[], p: Coord): Projection {
   return projectOnPolyline(coords, cum, p);

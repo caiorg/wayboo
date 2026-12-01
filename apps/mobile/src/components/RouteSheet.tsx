@@ -103,6 +103,8 @@ export function RouteSheet({
           const deltaBase = Math.round((r.eta.durationS - r.eta.baseDurationS) / 60);
           const via = routeVia(r.route.maneuvers);
           const isRec = i === (brief?.recommendedIndex ?? plan.recommendedIndex);
+          // Trânsito medido agora por outros motoristas: em destaque em todas as rotas, não só na selecionada.
+          const live = r.eta.factors.find((f) => f.kind === 'live');
           return (
             <Pressable
               key={r.route.id}
@@ -126,6 +128,13 @@ export function RouteSheet({
               </T>
               <View style={styles.chips}>
                 {isRec ? <Chip label="Recomendada" tone="primary" icon="star" /> : null}
+                {live ? (
+                  <Chip
+                    icon="access-point"
+                    tone={live.deltaS > 0 ? 'danger' : 'success'}
+                    label={`Agora ${live.deltaS > 0 ? '+' : '−'}${formatDurationPtBR(Math.abs(live.deltaS))}`}
+                  />
+                ) : null}
                 {r.tags.map((tag) => (
                   <Chip
                     key={tag}
@@ -143,12 +152,22 @@ export function RouteSheet({
               </View>
               {active && r.eta.factors.length ? (
                 <View style={{ gap: 2, marginTop: 4 }}>
-                  {r.eta.factors.map((f) => (
-                    <T key={f.label} variant="caption">
-                      {f.deltaS >= 0 ? '+' : '−'}
-                      {formatDurationPtBR(Math.abs(f.deltaS))} · {f.label}
-                    </T>
-                  ))}
+                  {r.eta.factors.map((f) =>
+                    f.kind === 'live' ? (
+                      <View key={f.label} style={styles.liveFactor}>
+                        <Icon name="access-point" size={14} color={f.deltaS > 0 ? t.danger : t.success} />
+                        <T variant="caption" color={f.deltaS > 0 ? t.danger : t.success} style={{ fontWeight: '700' }}>
+                          {f.deltaS >= 0 ? '+' : '−'}
+                          {formatDurationPtBR(Math.abs(f.deltaS))} · {f.label}
+                        </T>
+                      </View>
+                    ) : (
+                      <T key={f.label} variant="caption">
+                        {f.deltaS >= 0 ? '+' : '−'}
+                        {formatDurationPtBR(Math.abs(f.deltaS))} · {f.label}
+                      </T>
+                    ),
+                  )}
                 </View>
               ) : null}
             </Pressable>
@@ -185,6 +204,7 @@ const styles = StyleSheet.create({
   route: { borderWidth: 2, borderRadius: 16, padding: 12, gap: 6 },
   routeTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  liveFactor: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   footer: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   actions: { flexDirection: 'row', gap: 10 },
 });

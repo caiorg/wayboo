@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../src/app';
 import type { buildApp } from '../src/app';
 import { ipKey } from '../src/rate-limit';
-import { client, makeRoute } from './helpers';
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -43,8 +42,7 @@ describe('limite de registro em POST /auth/device', () => {
   it('responde 429 acima do limite e libera depois da janela', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const a = await appWith(LIMIT);
-    const api = client(() => a, makeRoute());
-    for (let i = 0; i < 3; i++) expect((await api.register()).userId).toBeTruthy();
+    for (let i = 0; i < 3; i++) expect((await post(a)).json<{ userId: string }>().userId).toBeTruthy();
 
     const blocked = await post(a, undefined, { origin: 'http://localhost:8081' });
     expect(blocked.statusCode).toBe(429);
