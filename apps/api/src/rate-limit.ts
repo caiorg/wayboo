@@ -1,4 +1,27 @@
-import { isIPv6 } from 'node:net';
+import { isIP, isIPv6 } from 'node:net';
+import { compile } from '@fastify/proxy-addr';
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
+
+/** Um IP só, sem lista: com duas ocorrências do cabeçalho o Node junta os valores com vírgula, e aí não vale. */
+const HeaderIp = z
+  .string()
+  .trim()
+  .refine((v) => isIP(v) !== 0);
+
+/**
+ * IP do cliente para os limites. Com `header`, vale o IP desse cabeçalho, mas só se quem conecta é um proxy de `trust`:
+ * vindo de outro endereço, o cabeçalho pode ter sido forjado. Sem cabeçalho ou com valor que não é IP, vale `req.ip`.
+ */
+export function clientIpOf(trust: false | string[], header: string | undefined): (req: FastifyRequest) => string {
+  if (!trust || !header) return (req) => req.ip;
+  const trusted = compile(trust);
+  return (req) => {
+    const peer = req.socket.remoteAddress;
+    const ip = peer && trusted(peer, 0) ? HeaderIp.safeParse(req.headers[header]) : undefined;
+    return ip?.success ? ip.data : req.ip;
+  };
+}
 
 /**
  * Chave do limite por IP. IPv4 entra inteiro. IPv6 entra pelo /64, porque um cliente costuma receber o /64 inteiro e
