@@ -214,3 +214,29 @@ docker compose rm -sf photon && docker volume rm wayboo_photon && docker compose
 | `caddy` | certificados do HTTPS |
 
 `docker compose down -v` apaga todos, inclusive o banco da API.
+
+## API de teste no Railway
+
+Para testar o app no celular sem túnel, só a API roda no Railway (plano Free). Busca, rotas e mapa usam os serviços públicos padrão (`PHOTON_URL`, `VALHALLA_URL` e OpenFreeMap).
+
+No serviço `api` do projeto `wayboo`:
+
+| Configuração | Valor | Motivo |
+| --- | --- | --- |
+| `RAILWAY_DOCKERFILE_PATH` | `apps/api/Dockerfile` | A imagem precisa de `packages/core`, então o build usa a raiz do repositório como contexto |
+| `PORT` | `8787` | Porta do domínio público |
+| `DB_PATH` | `/data/wayboo.db` | Banco no volume |
+| `RAILWAY_RUN_UID` | `0` | O volume monta com dono root, e a imagem roda como `node`, que não grava nele. A API roda como root no contêiner |
+| Volume | montado em `/data` | O SQLite sobrevive a deploys e pausas |
+
+O plano Free põe a API para dormir depois de alguns minutos sem tráfego. A primeira requisição depois disso demora alguns segundos.
+
+O serviço ainda não define `TRUST_PROXY`. Sem ele, a API vê o endereço do proxy do Railway no lugar do IP do cliente, e todos os aparelhos dividem o limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora). Não use `uniquelocal` nem um IP fixo sem confirmar de onde o proxy do Railway conecta: um valor largo demais deixa o cliente forjar o `X-Forwarded-For` e trocar de balde. Para conferir a configuração, registre aparelhos de duas redes diferentes e veja que só uma delas recebe 429 ao estourar o limite.
+
+Para publicar a versão local, rode na raiz:
+
+```bash
+railway up --service api --detach
+```
+
+O build `preview` do app lê a URL da API da variável `EXPO_PUBLIC_API_URL` do ambiente `preview` do EAS.

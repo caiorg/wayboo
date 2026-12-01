@@ -43,6 +43,12 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "a8338f8e-c091-43e8-9aeb-1f52dc8bddbc"
+      }
+    },
+    "owner": "caiorg"
   }
 }
