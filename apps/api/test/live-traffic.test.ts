@@ -1,6 +1,7 @@
 import { simulateDrive, type PlanResponse } from '@wayboo/core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { heuristicBrief, withoutStaleLive } from '../src/ai/planner';
+import { briefPlan, heuristicBrief, withoutStaleLive } from '../src/ai/planner';
+import type { LlmProvider } from '../src/ai/providers';
 import { buildApp } from '../src/app';
 import { db, purgeExpiredTraces } from '../src/db';
 import { client, makeRoute, TZ, type User } from './helpers';
@@ -76,8 +77,36 @@ describe('trânsito ao vivo', () => {
     }
     expect(heuristicBrief(p, TZ).warnings).toContain(`Lentidão agora, ${spots[0]!.factor.toFixed(1)}x o normal`);
     // Brief pedido depois da janela do ao vivo: a lentidão de agora sai do plano salvo.
-    expect(withoutStaleLive(p, p.createdAt + 15 * MIN)).toBe(p);
-    expect(withoutStaleLive(p, p.createdAt + 16 * MIN).routes[0]!.slowSpots).toEqual([]);
+    expect(withoutStaleLive(p, p.createdAt + 15 * MIN, TZ)).toBe(p);
+    expect(withoutStaleLive(p, p.createdAt + 16 * MIN, TZ).routes[0]!.slowSpots).toEqual([]);
+  });
+
+  it('brief pedido depois da janela não apresenta o fator live como trânsito de agora', async () => {
+    for (let i = 0; i < 3; i++) await driving(true);
+    vi.setSystemTime(Date.now() + 15_000);
+    const p = await plan(await register());
+    const prompts: string[] = [];
+    const ai: LlmProvider = {
+      name: 'teste',
+      model: 'teste',
+      generateObject: async ({ prompt }) => {
+        prompts.push(prompt);
+        return { recommendedIndex: 0, headline: 'h', explanation: 'e', warnings: [], departureAdvice: null } as never;
+      },
+    };
+    const factorsSent = async (offsetMin: number) => {
+      vi.setSystemTime(p.createdAt + offsetMin * MIN);
+      await briefPlan(p, TZ, [], () => {}, ai);
+      return (JSON.parse(prompts.at(-1)!) as { rotas: { fatores: string[] }[] }).rotas[0]!.fatores;
+    };
+
+    expect((await factorsSent(14)).some((f) => f.startsWith('Trânsito agora mais lento que o normal'))).toBe(true);
+    const late = await factorsSent(16);
+    const at = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(p.createdAt));
+    expect(late.join(' ')).not.toMatch(/agora/i);
+    // O ajuste continua no ETA salvo: o rótulo muda, o delta não.
+    const live = p.routes[0]!.eta.factors.find((f) => f.kind === 'live')!;
+    expect(late).toContain(`Trânsito medido às ${at} mais lento que o normal: ${Math.round(live.deltaS / 60)} min`);
   });
 
   it('sem o ao vivo publicado, a rota não traz trecho lento de agora', async () => {

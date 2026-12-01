@@ -180,16 +180,30 @@ export function heuristicBrief(plan: PlanResponse, timeZone: string): Brief {
 }
 
 /**
- * Tira os pontos lentos de agora de um plano salvo há mais tempo que a janela do ao vivo:
- * o brief pode ser pedido depois, e a lentidão medida naquele momento já não vale como "agora".
+ * Ajusta um plano salvo há mais tempo que a janela do ao vivo: o brief pode ser pedido depois,
+ * e a lentidão medida naquele momento já não vale como "agora". Os pontos lentos de agora saem.
+ * O fator `live` fica, porque o ETA salvo o inclui, mas o rótulo passa a dizer a hora da medida.
  */
-export function withoutStaleLive(plan: PlanResponse, now: number): PlanResponse {
+export function withoutStaleLive(plan: PlanResponse, now: number, timeZone: string): PlanResponse {
   if (now - plan.createdAt <= LIVE_WINDOW_MS) return plan;
-  return { ...plan, routes: plan.routes.map((r) => ({ ...r, slowSpots: r.slowSpots.filter((s) => !s.live) })) };
+  const measured = `Trânsito medido às ${hm(plan.createdAt, timeZone)}`;
+  return {
+    ...plan,
+    routes: plan.routes.map((r) => ({
+      ...r,
+      slowSpots: r.slowSpots.filter((s) => !s.live),
+      eta: {
+        ...r.eta,
+        factors: r.eta.factors.map((f) =>
+          f.kind === 'live' ? { ...f, label: `${measured} ${f.deltaS > 0 ? 'mais lento' : 'melhor'} que o normal` } : f,
+        ),
+      },
+    })),
+  };
 }
 
 export async function briefPlan(saved: PlanResponse, timeZone: string, tradeoffs: string[], log: Log, provider?: Ai): Promise<Brief> {
-  const plan = withoutStaleLive(saved, Date.now());
+  const plan = withoutStaleLive(saved, Date.now(), timeZone);
   const payload = briefPayload(plan, timeZone, tradeoffs);
   const ai = await tryLlm(async (p) => {
     const out = await p.generateObject({
