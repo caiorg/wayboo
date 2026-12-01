@@ -130,9 +130,20 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
     exposedHeaders: ['Retry-After'],
   });
 
+  /** Mensagem dos 4xx gerados pelo Fastify; o texto original vem em inglês e expõe detalhe do parser. */
+  const CLIENT_ERRORS: Record<number, string> = {
+    413: 'Corpo da requisição grande demais',
+    415: 'Tipo de conteúdo não suportado',
+  };
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: 'Requisição inválida', issues: err.issues });
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    // 4xx do próprio Fastify (JSON malformado, corpo acima de `bodyLimit`, content-type sem parser) é erro do cliente.
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      req.log.info(err);
+      return reply.status(status).send({ error: CLIENT_ERRORS[status] ?? 'Requisição inválida' });
+    }
     req.log.error(err);
     return reply.status(500).send({ error: 'Erro interno' });
   });
