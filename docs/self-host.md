@@ -79,7 +79,7 @@ Precisa também de Docker com o Compose v2 (no Linux, Docker Engine 20.10 ou mai
 
 ## Variáveis da API
 
-O serviço `api` lê o `.env` (`env_file`). Todas as variáveis da API são opcionais e estão comentadas no bloco "Variáveis da API" do `.env.example`, com o padrão de cada uma. Para mudar uma, descomente a linha no `.env` e rode `docker compose up -d api`.
+O serviço `api` lê o `.env` (`env_file`). Todas as variáveis da API são opcionais e estão comentadas nas seções 1 a 3 do `.env.example`, com o padrão de cada uma. Para mudar uma, descomente a linha no `.env` e rode `docker compose up -d api`.
 
 | Variável | Padrão | Efeito |
 | --- | --- | --- |
