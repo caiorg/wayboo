@@ -51,4 +51,13 @@ describe('trânsito ao vivo no mapa', () => {
     const sources = Object.keys(SOURCE);
     expect(sources.indexOf('traffic')).toBe(sources.indexOf('routes') + 1);
   });
+
+  it('o ponto lento fica sob a rota, na mesma ordem na web e no nativo', () => {
+    const layers = layerSpecs(theme);
+    const web = layers.map((l) => l.id);
+    // O nativo desenha fonte por fonte, na ordem de SOURCE.
+    const native = Object.values(SOURCE).flatMap((src) => layers.filter((l) => l.source === src).map((l) => l.id));
+    expect(native).toEqual(web);
+    expect(web.indexOf('spots-heat')).toBeLessThan(web.indexOf('routes-casing'));
+  });
 });
