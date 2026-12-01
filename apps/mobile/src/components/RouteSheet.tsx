@@ -1,4 +1,4 @@
-import { formatDistancePtBR, formatDurationPtBR, routeVia, type Brief, type PlanResponse, type StopSuggestion } from '@wayboo/core';
+import { formatDistancePtBR, formatDurationPtBR, LIVE_WINDOW_MS, routeVia, type Brief, type PlanResponse, type StopSuggestion } from '@wayboo/core';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { OfflineRouteButton } from './OfflineRouteButton';
@@ -35,6 +35,9 @@ export function RouteSheet({
   onClose: () => void;
 }) {
   const t = useTheme();
+  // Mesmo corte do mapa (`freshSlowSpots`): passada a janela do ao vivo, o fator perde o destaque de "agora".
+  // A tela de início re-renderiza no vencimento.
+  const liveFresh = Date.now() - plan.createdAt <= LIVE_WINDOW_MS;
   const level = LEVEL[plan.learningLevel];
   const now = plan.departures[0];
   const best = plan.departures.reduce<(typeof plan.departures)[number] | undefined>(
@@ -104,7 +107,7 @@ export function RouteSheet({
           const via = routeVia(r.route.maneuvers);
           const isRec = i === (brief?.recommendedIndex ?? plan.recommendedIndex);
           // Trânsito medido agora por outros motoristas: em destaque em todas as rotas, não só na selecionada.
-          const live = r.eta.factors.find((f) => f.kind === 'live');
+          const live = liveFresh ? r.eta.factors.find((f) => f.kind === 'live') : undefined;
           return (
             <Pressable
               key={r.route.id}
@@ -153,7 +156,7 @@ export function RouteSheet({
               {active && r.eta.factors.length ? (
                 <View style={{ gap: 2, marginTop: 4 }}>
                   {r.eta.factors.map((f) =>
-                    f.kind === 'live' ? (
+                    f.kind === 'live' && liveFresh ? (
                       <View key={f.label} style={styles.liveFactor}>
                         <Icon name="access-point" size={14} color={f.deltaS > 0 ? t.danger : t.success} />
                         <T variant="caption" color={f.deltaS > 0 ? t.danger : t.success} style={{ fontWeight: '700' }}>

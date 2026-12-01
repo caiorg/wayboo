@@ -334,7 +334,11 @@ export default function MapScreen() {
   useEffect(() => {
     if (shownPlanAt == null) return;
     const ms = shownPlanAt + LIVE_WINDOW_MS + 1 - Date.now();
-    if (ms <= 0) return;
+    if (ms <= 0) {
+      // Venceu entre o render e o efeito: recalcula agora.
+      setLiveExpiry((n) => n + 1);
+      return;
+    }
     const timer = setTimeout(() => setLiveExpiry((n) => n + 1), ms);
     return () => clearTimeout(timer);
   }, [shownPlanAt]);
