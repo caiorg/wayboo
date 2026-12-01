@@ -1,4 +1,4 @@
-import type { Brief, LatLon, PlanResponse, RoadAlert, StopSuggestion, Suggestion } from '@wayboo/core';
+import { LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
@@ -328,6 +328,17 @@ export default function MapScreen() {
 
   const navigating = session.status === 'navigating';
 
+  // A lentidão de agora some do mapa quando a janela do ao vivo vence, mesmo sem GPS nem recarga de alertas.
+  const [liveExpiry, setLiveExpiry] = useState(0);
+  const shownPlanAt = (navigating ? session.plan : plan)?.createdAt;
+  useEffect(() => {
+    if (shownPlanAt == null) return;
+    const ms = shownPlanAt + LIVE_WINDOW_MS + 1 - Date.now();
+    if (ms <= 0) return;
+    const timer = setTimeout(() => setLiveExpiry((n) => n + 1), ms);
+    return () => clearTimeout(timer);
+  }, [shownPlanAt]);
+
   const mapData: MapData = useMemo(() => {
     // O plano é uma foto do momento em que foi pedido; os alertas ao redor são recarregados a cada minuto.
     const alerts = (p: PlanResponse | null | undefined) =>
@@ -352,7 +363,7 @@ export default function MapScreen() {
       stops,
       puck: here ? { ...here, heading: fix?.heading ?? null, accuracy: fix?.accuracy ?? null } : null,
     };
-  }, [navigating, session.route, session.plan, session.stops, session.nav, plan, selected, stops, nearbyAlerts, freshAlerts, goneAlerts, here?.lat, here?.lon, fix?.accuracy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navigating, session.route, session.plan, session.stops, session.nav, plan, selected, stops, nearbyAlerts, freshAlerts, goneAlerts, here?.lat, here?.lon, fix?.accuracy, liveExpiry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sheetAlerts = useMemo(() => (selectedAlerts ? alertsByIds(mapData.alerts, selectedAlerts) : []), [selectedAlerts, mapData.alerts]);
   // Todos os alertas do ponto saíram do mapa (expiraram ou foram negados): fecha a folha.
