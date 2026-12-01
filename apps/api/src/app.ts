@@ -219,7 +219,8 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   });
 
   app.get('/reverse', async (req) => {
-    const q = LatLonSchema.extend({ lat: z.coerce.number(), lon: z.coerce.number() }).parse(req.query);
+    const { lat, lon } = LatLonSchema.shape;
+    const q = z.object({ lat: z.coerce.number().pipe(lat), lon: z.coerce.number().pipe(lon) }).parse(req.query);
     return { result: await reverseGeocode(q.lat, q.lon) };
   });
 
