@@ -314,7 +314,11 @@ async function reroute(fix: NavFix) {
     // Encerrada (ou trocada por outra) durante o recálculo: não ressuscita o navegador.
     if (gen !== sessionGen || finishing || useNavSession.getState().status !== 'navigating') return;
     // Só depois do registro: se ele falhar, navegador, rota e plano continuam todos na rota anterior.
-    navigator = createNavigator(chosen.route, { segmentDurationsS: chosen.eta.segmentDurationsS });
+    // Os trechos já avisados passam adiante para o aviso de velocidade não se repetir na rota nova.
+    navigator = createNavigator(chosen.route, {
+      segmentDurationsS: chosen.eta.segmentDurationsS,
+      speedWarnings: navigator?.speedWarnings(),
+    });
     useNavSession.setState({ route: chosen.route, plan: { ...next, destination: s.plan.destination }, rerouting: false, error: null });
     void persistTrip();
   } catch (e) {

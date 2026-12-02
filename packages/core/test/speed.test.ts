@@ -191,3 +191,123 @@ describe('limite de velocidade: navegação', () => {
     expect(s.overSpeedLimit).toBe(false);
   });
 });
+
+describe('aviso de velocidade depois de um recálculo', () => {
+  // Reta leste-oeste com pontos a cada ~100 m; `x` é o índice do ponto (lon = -46.65 + x * 0.001).
+  const line = (from: number, to: number): Coord[] => {
+    const step = from < to ? 1 : -1;
+    return Array.from({ length: Math.abs(to - from) + 1 }, (_, i): Coord => [-46.65 + (from + i * step) * 0.001, -23.56]);
+  };
+  const routeOn = (geometry: Coord[], speedLimits: SpeedLimitSpan[]): Route => {
+    const n = geometry.length - 1;
+    const cum = cumulativeDistances(geometry);
+    const maneuvers: Route['maneuvers'] = [
+      { type: 1, instruction: 'Siga', streetNames: ['Rua A'], distanceM: cum[n]!, durationS: 80, beginIdx: 0, endIdx: n, toll: false, highway: false },
+      { type: 4, instruction: 'Chegou', streetNames: [], distanceM: 0, durationS: 0, beginIdx: n, endIdx: n, toll: false, highway: false },
+    ];
+    return {
+      id: 'r',
+      geometry,
+      distanceM: cum[n]!,
+      baseDurationS: 80,
+      maneuvers,
+      hasToll: false,
+      hasHighway: false,
+      hasFerry: false,
+      highwayShare: 0,
+      segments: buildSegments(geometry, maneuvers),
+      provider: 'test',
+      speedLimits,
+    };
+  };
+  const at = (x: number, kmh: number, t: number) => ({ t, lat: -23.56, lon: -46.65 + x * 0.001, speed: kmh / 3.6, accuracy: 5 });
+
+  /** Dirige de `from` a `to` (índices da reta), um fix a cada 10 s, e devolve os avisos de velocidade. */
+  const drive = (nav: ReturnType<typeof createNavigator>, from: number, to: number, kmh: number, t0: number): string[] => {
+    const out: string[] = [];
+    const step = from < to ? 0.2 : -0.2;
+    for (let x = from, t = t0; step > 0 ? x <= to : x >= to; x += step, t += 10_000) {
+      const a = nav.update(at(x, kmh, t)).announcement;
+      if (a?.startsWith('Atenção')) out.push(a);
+    }
+    return out;
+  };
+
+  /** Rota original de 0 a 10 com limite de 40, já avisado, e o carro no fim dela. */
+  const warnedOn0to10 = () => {
+    const nav = createNavigator(routeOn(line(0, 10), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]));
+    nav.update(at(0.1, 30, 0)); // anúncio de saída
+    expect(drive(nav, 0.2, 9.6, 60, 10_000)).toEqual(['Atenção: limite de 40 km/h']);
+    return nav.speedWarnings();
+  };
+
+  it('seguindo na mesma via e com o mesmo limite além do fim da rota anterior, não repete', () => {
+    const speedWarnings = warnedOn0to10();
+    // O carro passou da conversão e o recálculo começa 200 m adiante, na mesma via.
+    const nav = createNavigator(routeOn(line(12, 22), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings });
+    nav.update(at(12.1, 30, 0));
+    expect(drive(nav, 12.2, 21, 60, 10_000)).toEqual([]);
+  });
+
+  it('a memória passa por recálculos seguidos', () => {
+    const first = warnedOn0to10();
+    const second = createNavigator(routeOn(line(12, 22), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings: first });
+    second.update(at(12.1, 30, 0));
+    expect(drive(second, 12.2, 15, 60, 10_000)).toEqual([]);
+    const third = createNavigator(routeOn(line(17, 27), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings: second.speedWarnings() });
+    third.update(at(17.1, 30, 0));
+    expect(drive(third, 17.2, 26, 60, 10_000)).toEqual([]);
+  });
+
+  it('com outro limite na rota nova, avisa', () => {
+    const speedWarnings = warnedOn0to10();
+    const nav = createNavigator(routeOn(line(12, 22), [{ beginIdx: 0, endIdx: 10, kmh: 30 }]), { speedWarnings });
+    nav.update(at(12.1, 20, 0));
+    expect(drive(nav, 12.2, 21, 60, 10_000)).toEqual(['Atenção: limite de 30 km/h']);
+  });
+
+  it('longe do último trecho avisado, avisa de novo', () => {
+    const speedWarnings = warnedOn0to10();
+    const nav = createNavigator(routeOn(line(25, 35), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings });
+    nav.update(at(25.1, 30, 0));
+    expect(drive(nav, 25.2, 34, 60, 10_000)).toEqual(['Atenção: limite de 40 km/h']);
+  });
+
+  it('voltando a um trecho já avisado depois de passar por outro, não repete', () => {
+    const speedWarnings = warnedOn0to10();
+    // A rota nova sai da via, passa por um trecho de 30 e volta ao trecho de 40 já avisado.
+    const nav = createNavigator(
+      routeOn(line(-6, 8), [
+        { beginIdx: 0, endIdx: 7, kmh: 30 },
+        { beginIdx: 7, endIdx: 14, kmh: 40 },
+      ]),
+      { speedWarnings },
+    );
+    nav.update(at(-5.9, 20, 0));
+    expect(drive(nav, -5.8, 7, 60, 10_000)).toEqual(['Atenção: limite de 30 km/h']);
+  });
+
+  it('na mesma via em sentido contrário, avisa de novo', () => {
+    const speedWarnings = warnedOn0to10();
+    // Retorno longe dali: entra na via pelo outro lado, passa por um trecho de 30 e volta pela reta avisada.
+    const nav = createNavigator(
+      routeOn(line(16, 2), [
+        { beginIdx: 0, endIdx: 4, kmh: 30 },
+        { beginIdx: 4, endIdx: 14, kmh: 40 },
+      ]),
+      { speedWarnings },
+    );
+    nav.update(at(15.9, 20, 0));
+    expect(drive(nav, 15.8, 3, 60, 10_000)).toEqual(['Atenção: limite de 30 km/h', 'Atenção: limite de 40 km/h']);
+  });
+
+  it('entre pernas, os trechos vizinhos com o mesmo limite viram um e o aviso sai uma vez', () => {
+    // Como o roteador monta a rota: a perna 2 começa no último ponto da perna 1.
+    const spans: SpeedLimitSpan[] = [];
+    appendSpeedLimits(spans, [{ beginIdx: 0, endIdx: 5, kmh: 40 }], 0);
+    appendSpeedLimits(spans, [{ beginIdx: 0, endIdx: 5, kmh: 40 }], 5);
+    const nav = createNavigator(routeOn(line(0, 10), spans));
+    nav.update(at(0.1, 30, 0));
+    expect(drive(nav, 0.2, 9.6, 60, 10_000)).toEqual(['Atenção: limite de 40 km/h']);
+  });
+});

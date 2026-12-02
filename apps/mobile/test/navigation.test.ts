@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   visit: false,
   async: new Map<string, string>(),
   readGate: null as Promise<void> | null,
-  navigators: [] as { route: unknown; updates: number }[],
+  navigators: [] as { route: unknown; opts: unknown; updates: number }[],
 }));
 
 vi.mock('@react-native-async-storage/async-storage', () => ({
@@ -50,10 +50,11 @@ vi.mock('expo-speech', () => ({
 }));
 vi.mock('@wayboo/core', () => ({
   INSTRUCTION_LANGUAGE: 'pt-BR',
-  createNavigator: (route: unknown) => {
-    const nav = { route, updates: 0 };
+  createNavigator: (route: unknown, opts: unknown) => {
+    const nav = { route, opts, updates: 0 };
     mocks.navigators.push(nav);
     return {
+      speedWarnings: () => ({ from: (route as { id: string }).id }),
       update: (_fix: unknown, opts: unknown) => {
         nav.updates++;
         mocks.updateOpts.push(opts);
@@ -749,6 +750,18 @@ describe('navegação sem rede', () => {
     expect(s.route).toEqual({ id: 'r2' });
     expect(s.error).toBeNull();
     expect(JSON.parse(mocks.async.get(TRIP_KEY)!).plan.planId).toBe('p2');
+  });
+
+  it('o recálculo passa ao navegador novo os avisos de velocidade do anterior', async () => {
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2' }, eta: { segmentDurationsS: [] } }] };
+    vi.mocked(api.plan).mockResolvedValueOnce(next as unknown as PlanResponse);
+    mocks.offRoute = true;
+    useLocationStore.setState({ fix });
+    await startNavigation(plan, 0, false);
+    await settle();
+    await settle();
+    const fresh = mocks.navigators.find((n) => (n.route as { id: string }).id === 'r2')!;
+    expect(fresh.opts).toMatchObject({ speedWarnings: { from: 'r0' } });
   });
 
   it('o lote em envio fica na gravação até o servidor confirmar', async () => {
