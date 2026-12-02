@@ -99,6 +99,7 @@ export interface PlanResponse {
   reason: string;
   context: TripContext & { weather: WeatherNow | null };
   departures: DepartureOption[];
+  /** `nenhum`: a rota recomendada não tem histórico nem ao vivo, e o ETA é o fluxo livre do roteador. */
   learningLevel: 'nenhum' | 'inicial' | 'bom' | 'alto';
   /** Região cujos feriados estaduais e municipais entraram no ETA; null usa só o calendário do fuso. Planos antigos não têm. */
   holidayRegion?: HolidayRegion | null;

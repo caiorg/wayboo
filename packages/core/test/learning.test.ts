@@ -18,6 +18,8 @@ import {
   markVisitedStops,
   matchPlace,
   observe,
+  PEAK_LOW_CONFIDENCE,
+  PEAK_P90_FACTOR,
   predictEta,
   predictTrips,
   PRIOR_WEIGHTS,
@@ -32,6 +34,7 @@ import {
   updatePreferences,
   type Coord,
   type HolidayCalendar,
+  type LiveTraffic,
   type Maneuver,
   type Place,
   type Route,
@@ -462,13 +465,64 @@ describe('ETA aprendido', () => {
   });
 });
 
+describe('ETA sem dado de trânsito no pico', () => {
+  const r = makeRoute('r', HOME, WORK);
+  const eta = (departAt: number, crowd: StatsMap = new Map(), live?: LiveTraffic) =>
+    predictEta({ route: r, departAt, timeZone: TZ, user: new Map(), crowd, ctx: NO_CTX, live });
+  const spread = (e: ReturnType<typeof predictEta>) => e.p90S / e.durationS;
+  // 2026-11-03 é terça-feira, dia útil.
+  const PEAK = at(1, 8, 0);
+  const OFF_PEAK = at(1, 12, 0);
+
+  it('alarga o p90 na saída em horário de pico quando não há histórico nem ao vivo', () => {
+    const peak = eta(PEAK);
+    const off = eta(OFF_PEAK);
+    expect(peak.confidence).toBe(0);
+    expect(peak.durationS).toBeCloseTo(off.durationS, 9);
+    expect(peak.p10S).toBeCloseTo(off.p10S, 9);
+    expect(spread(peak)).toBeCloseTo(spread(off) * PEAK_P90_FACTOR, 9);
+    expect(eta(at(1, 18, 30)).p90S).toBeCloseTo(peak.p90S, 9);
+  });
+
+  it('não alarga fora do pico, no fim de semana nem em feriado', () => {
+    const off = spread(eta(OFF_PEAK));
+    expect(spread(eta(at(1, 6, 30)))).toBeCloseTo(off, 9);
+    expect(spread(eta(at(1, 21, 0)))).toBeCloseTo(off, 9);
+    // 2026-11-07 é sábado; 2026-11-02 é Finados.
+    expect(spread(eta(at(5, 8, 0)))).toBeCloseTo(off, 9);
+    expect(spread(eta(at(0, 8, 0)))).toBeCloseTo(off, 9);
+  });
+
+  it('não muda a rota com histórico suficiente', () => {
+    const crowd: StatsMap = new Map();
+    // `t` no horário mais tarde: nenhum dos dois horários decai.
+    for (const s of r.segments) {
+      for (let bin = 0; bin < 48; bin++) crowd.set(statKey.segBin(s.key, 'weekday', bin), { w: 50, mean: Math.log(1.4), m2: 0.5, t: OFF_PEAK });
+    }
+    const peak = eta(PEAK, crowd);
+    expect(peak.confidence).toBeGreaterThanOrEqual(PEAK_LOW_CONFIDENCE);
+    expect(spread(peak)).toBeCloseTo(spread(eta(OFF_PEAK, crowd)), 9);
+  });
+
+  it('não muda a rota com ao vivo em todos os trechos', () => {
+    const live = (at: number): LiveTraffic => ({
+      at,
+      segments: new Map(r.segments.map((s) => [s.key, { mean: Math.log(1.5), w: 3, users: 3 }])),
+    });
+    const peak = eta(PEAK, new Map(), live(PEAK));
+    expect(peak.liveShare).toBe(1);
+    expect(spread(peak)).toBeCloseTo(spread(eta(OFF_PEAK, new Map(), live(OFF_PEAK))), 9);
+    expect(eta(PEAK).liveShare).toBe(0);
+  });
+});
+
 describe('preferências', () => {
   it('aprende que o usuário evita pedágio mesmo perdendo alguns minutos', () => {
     const toll = makeRoute('t', HOME, WORK, { hasToll: true });
     const free = makeRoute('f', HOME, WORK);
     const etaOf = (route: Route, s: number) => ({
       route,
-      eta: { durationS: s, p10S: s * 0.9, p90S: s * 1.1, baseDurationS: s, confidence: 0, factors: [], segmentDurationsS: [] },
+      eta: { durationS: s, p10S: s * 0.9, p90S: s * 1.1, baseDurationS: s, confidence: 0, liveShare: 0, factors: [], segmentDurationsS: [] },
       familiarity: 0,
       alerts: 0,
     });

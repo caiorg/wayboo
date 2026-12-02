@@ -54,12 +54,18 @@ const liveRows = (userId?: string) =>
 describe('trânsito ao vivo', () => {
   it('com 3 usuários com opt-in, o ETA de outro usuário reflete a lentidão no próximo pedido', async () => {
     const observer = await register();
-    const before = etaOf(await plan(observer));
+    const first = await plan(observer);
+    const before = etaOf(first);
     expect(before.durationS).toBeCloseTo(ROUTE.baseDurationS, 3);
+    expect(first.learningLevel).toBe('nenhum');
 
     for (let i = 0; i < 3; i++) await driving(true);
     vi.setSystemTime(Date.now() + 15_000);
-    const after = etaOf(await plan(observer));
+    const second = await plan(observer);
+    const after = etaOf(second);
+    // Com ao vivo, o app não pode dizer que falta dado de trânsito.
+    expect(after.liveShare).toBeGreaterThan(0);
+    expect(second.learningLevel).not.toBe('nenhum');
     expect(after.durationS).toBeGreaterThan(before.durationS * 1.25);
     expect(after.factors.find((f) => f.kind === 'live')?.deltaS).toBeGreaterThan(0);
   });

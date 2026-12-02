@@ -78,6 +78,19 @@ export function activeFlags(ctx: TripContext): ContextFlag[] {
 
 const ROOT: Shrunk = { mean: 0, variance: 0.05, w: 0 };
 
+/**
+ * Faixas de pico em dia útil (minuto do dia local, início inclusivo, fim exclusivo). Feriado conta como domingo.
+ * Sem histórico nem ao vivo, o ETA é o fluxo livre do roteador e a variância de `ROOT` não sabe do pico: com a saída
+ * numa dessas faixas, o p90 cresce até `PEAK_P90_FACTOR`. O ganho cai linearmente até zero quando a confiança chega
+ * a `PEAK_LOW_CONFIDENCE` e na parte da rota coberta pelo ao vivo. A duração e o p10 não mudam.
+ */
+export const PEAK_WINDOWS: readonly (readonly [number, number])[] = [
+  [7 * 60, 10 * 60],
+  [17 * 60, 20 * 60],
+];
+export const PEAK_P90_FACTOR = 1.5;
+export const PEAK_LOW_CONFIDENCE = 0.3;
+
 /** Outro dia de fim de semana. Dia útil não tem vizinho. */
 const WEEKEND_SIBLING: Partial<Record<DayType, DayType>> = { saturday: 'sunday', sunday: 'saturday' };
 /** Uma observação do outro dia de fim de semana vale metade de uma do próprio dia. */
@@ -182,6 +195,7 @@ export function predictEta(input: EtaInput): EtaEstimate {
   let liveWeighted = 0;
   let sigmaWeighted = 0;
   let confWeighted = 0;
+  let liveCovered = 0;
   const segmentDurationsS: number[] = [];
 
   for (const s of route.segments) {
@@ -194,6 +208,7 @@ export function predictEta(input: EtaInput): EtaEstimate {
     const dur = s.baseDurationS * Math.exp(mean);
     histTotal += s.baseDurationS * Math.exp(est.mean);
     liveWeighted += dur * alpha;
+    if (alpha > 0) liveCovered += dur;
     segmentDurationsS.push(dur);
     elapsed += dur;
     sigmaWeighted += dur * Math.sqrt(est.variance);
@@ -258,12 +273,18 @@ export function predictEta(input: EtaInput): EtaEstimate {
   // ponderada dos desvios (correlação perfeita) amortecida em 0,7.
   const sigma = Math.sqrt((sigmaWeighted / Math.max(1, segTotal)) ** 2 * 0.7 + ctxVar);
   const z = 1.2816;
+  const confidence = confWeighted / Math.max(1, segTotal);
+  const liveShare = liveCovered / Math.max(1, segTotal);
+  const peak =
+    lt.dayType === 'weekday' && PEAK_WINDOWS.some(([from, to]) => lt.minuteOfDay >= from && lt.minuteOfDay < to);
+  const peakGain = peak ? Math.max(0, 1 - confidence / PEAK_LOW_CONFIDENCE) * (1 - liveShare) : 0;
   return {
     durationS,
     p10S: durationS * Math.exp(-z * sigma),
-    p90S: durationS * Math.exp(z * sigma),
+    p90S: durationS * Math.exp(z * sigma) * PEAK_P90_FACTOR ** peakGain,
     baseDurationS: route.baseDurationS,
-    confidence: confWeighted / Math.max(1, segTotal),
+    confidence,
+    liveShare,
     factors,
     segmentDurationsS,
   };
