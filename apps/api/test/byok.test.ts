@@ -293,6 +293,8 @@ describe('BYOK', () => {
     const limited = await narrative();
     expect(limited.statusCode).toBe(429);
     expect(limited.json<{ error: string }>().error).toMatch(/chave de IA própria/);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    expect(Number(limited.headers['retry-after'])).toBeLessThanOrEqual(60);
     // Sem a chave do usuário, o limite não vale: o provedor do servidor segue disponível.
     const plain = await app.inject({ method: 'POST', url: '/insights/narrative', headers: { authorization: `Bearer ${user.token}` }, payload: {} });
     expect(plain.statusCode).toBe(200);
