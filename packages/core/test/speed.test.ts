@@ -259,6 +259,23 @@ describe('aviso de velocidade depois de um recálculo', () => {
     expect(drive(third, 17.2, 26, 60, 10_000)).toEqual([]);
   });
 
+  it('com retorno na mesma via logo no começo da rota nova, avisa de novo', () => {
+    const speedWarnings = warnedOn0to10();
+    const nav = createNavigator(routeOn(line(10, 0), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings });
+    nav.update(at(9.9, 30, 0));
+    expect(drive(nav, 9.8, 1, 60, 10_000)).toEqual(['Atenção: limite de 40 km/h']);
+  });
+
+  it('um novo recálculo antes de passar do limite mantém o trecho como avisado', () => {
+    const first = warnedOn0to10();
+    const second = createNavigator(routeOn(line(12, 22), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings: first });
+    second.update(at(12.1, 30, 0));
+    expect(drive(second, 12.2, 15, 30, 10_000)).toEqual([]);
+    const third = createNavigator(routeOn(line(17, 27), [{ beginIdx: 0, endIdx: 10, kmh: 40 }]), { speedWarnings: second.speedWarnings() });
+    third.update(at(17.1, 30, 0));
+    expect(drive(third, 17.2, 26, 60, 10_000)).toEqual([]);
+  });
+
   it('com outro limite na rota nova, avisa', () => {
     const speedWarnings = warnedOn0to10();
     const nav = createNavigator(routeOn(line(12, 22), [{ beginIdx: 0, endIdx: 10, kmh: 30 }]), { speedWarnings });

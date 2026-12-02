@@ -56,8 +56,8 @@ export interface WarnedSpeedLimit {
 /** Avisos de velocidade de um navegador, para o da rota recalculada não repetir. */
 export interface SpeedWarnings {
   spans: WarnedSpeedLimit[];
-  /** Último trecho com limite em que o carro esteve, onde estava e se o trecho já tinha sido avisado. */
-  last: { kmh: number; point: Coord; warned: boolean } | null;
+  /** Último trecho com limite em que o carro esteve: onde estava, o rumo da rota ali e se o trecho já tinha sido avisado. */
+  last: { kmh: number; point: Coord; heading: number; warned: boolean } | null;
 }
 
 export interface NavigatorOptions {
@@ -105,26 +105,31 @@ export function createNavigator(route: Route, opts: NavigatorOptions = {}) {
   const warned: WarnedSpeedLimit[] = (opts.speedWarnings?.spans ?? []).slice(-MAX_WARNED);
   const carried = opts.speedWarnings?.last ?? null;
   // Primeiro trecho com limite em que o carro esteve nesta rota, e onde entrou nele.
-  let firstSpan: { beginIdx: number; point: Coord } | null = null;
+  let firstSpan: { beginIdx: number; point: Coord; heading: number } | null = null;
   let lastSpan: SpeedWarnings['last'] = null;
+  const pathCum = new WeakMap<WarnedSpeedLimit, number[]>();
 
-  /** O trecho continua o último da rota anterior: o carro não passou por outro trecho e segue com o mesmo limite. */
+  /**
+   * O trecho continua o último da rota anterior: o carro não passou por outro trecho e segue no mesmo
+   * sentido e com o mesmo limite.
+   */
   const continuesCarried = (span: SpeedLimitSpan): boolean =>
     carried !== null &&
     carried.warned &&
     carried.kmh === span.kmh &&
     firstSpan?.beginIdx === span.beginIdx &&
-    haversine(carried.point, firstSpan.point) <= CARRIED_MATCH_M;
+    haversine(carried.point, firstSpan.point) <= CARRIED_MATCH_M &&
+    bearingDiff(carried.heading, firstSpan.heading) <= WARNED_MATCH_DEG;
 
-  /** O carro, no trecho `seg` da rota, está num trecho com limite `kmh` já avisado, no mesmo sentido. */
-  const wasWarned = (kmh: number, point: Coord, seg: number): boolean => {
-    const heading = bearing(coords[seg]!, coords[seg + 1]!);
-    return warned.some((w) => {
+  /** O carro, em `point` com rumo `heading`, está num trecho com limite `kmh` já avisado, no mesmo sentido. */
+  const wasWarned = (kmh: number, point: Coord, heading: number): boolean =>
+    warned.some((w) => {
       if (w.kmh !== kmh || w.path.length < 2) return false;
-      const p = projectOnPolyline(w.path, cumulativeDistances(w.path), point);
+      let wc = pathCum.get(w);
+      if (!wc) pathCum.set(w, (wc = cumulativeDistances(w.path)));
+      const p = projectOnPolyline(w.path, wc, point);
       return p.offsetM <= WARNED_MATCH_M && bearingDiff(heading, bearing(w.path[p.index]!, w.path[p.index + 1]!)) <= WARNED_MATCH_DEG;
     });
-  };
   const rememberWarned = (span: SpeedLimitSpan) => {
     warned.push({ kmh: span.kmh, path: coords.slice(span.beginIdx, span.endIdx + 1) });
     if (warned.length > MAX_WARNED) warned.shift();
@@ -201,30 +206,36 @@ export function createNavigator(route: Route, opts: NavigatorOptions = {}) {
     // Com o fix longe da rota não dá para saber em que via o carro está.
     const speedSpan = offRoute || proj.offsetM > tolerance ? null : speedLimitSpanAt(route.speedLimits, lastIdx);
     const speedLimitKmh = speedSpan?.kmh ?? null;
-    if (speedSpan) firstSpan ??= { beginIdx: speedSpan.beginIdx, point: proj.point };
+    const speedKey = `speed:${speedSpan?.beginIdx}`;
+    const heading = bearing(coords[lastIdx]!, coords[lastIdx + 1] ?? coords[lastIdx]!);
+    if (speedSpan) {
+      firstSpan ??= { beginIdx: speedSpan.beginIdx, point: proj.point, heading };
+      // O trecho que um navegador anterior já avisou (mesma via, sentido e limite) conta como avisado. Vale
+      // desde a entrada nele, com ou sem excesso, para passar adiante num novo recálculo.
+      if (!spoken.has(speedKey) && (continuesCarried(speedSpan) || wasWarned(speedSpan.kmh, proj.point, heading))) {
+        spoken.add(speedKey);
+        rememberWarned(speedSpan);
+      }
+    }
     overFixes = isOverSpeedLimit(fix.speed, speedLimitKmh) ? overFixes + 1 : 0;
     const overSpeedLimit = overFixes >= 2;
     if (announcement !== null) lastAnnouncedAt = fix.t;
     // Um aviso por trecho de limite, só com a voz livre: o app interrompe a fala em curso. Sai no fix em que
-    // a voz libera, com o limite do trecho desse fix. O trecho que um navegador anterior já avisou (mesma via,
-    // sentido e limite) conta como avisado.
+    // a voz libera, com o limite do trecho desse fix.
     else if (
       overSpeedLimit &&
       speedSpan &&
       !arrived &&
       !speaking &&
       fix.t - lastAnnouncedAt >= SPEECH_GAP_MS &&
-      !spoken.has(`speed:${speedSpan.beginIdx}`)
+      !spoken.has(speedKey)
     ) {
-      spoken.add(`speed:${speedSpan.beginIdx}`);
-      const repeated = continuesCarried(speedSpan) || wasWarned(speedSpan.kmh, proj.point, lastIdx);
+      spoken.add(speedKey);
       rememberWarned(speedSpan);
-      if (!repeated) {
-        announcement = `Atenção: limite de ${speedSpan.kmh} km/h`;
-        lastAnnouncedAt = fix.t;
-      }
+      announcement = `Atenção: limite de ${speedSpan.kmh} km/h`;
+      lastAnnouncedAt = fix.t;
     }
-    if (speedSpan) lastSpan = { kmh: speedSpan.kmh, point: proj.point, warned: spoken.has(`speed:${speedSpan.beginIdx}`) };
+    if (speedSpan) lastSpan = { kmh: speedSpan.kmh, point: proj.point, heading, warned: spoken.has(speedKey) };
 
     return {
       alongM: along,
