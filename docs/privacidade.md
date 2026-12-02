@@ -20,7 +20,7 @@ Cada linha de `devices` tem também um id público, a data do registro, o últim
 | `samples` | Rastro GPS bruto: horário, latitude, longitude, velocidade, rumo e precisão de cada ponto | Medir quanto cada trecho demorou ao encerrar a viagem | Apagado `GPS_RETENTION_HOURS` horas depois do fim da viagem (padrão 24). Viagem nunca encerrada conta como abandonada 24 horas (ou o prazo, se maior) depois do último envio de amostras, pelo relógio do servidor. Sem nenhum envio, o prazo conta do início da viagem |
 | `plans` | Pedido de rota: origem, destino, rotas sugeridas com geometria e contexto, e o estado e o município da origem usados para os feriados regionais | Iniciar a viagem e gerar o resumo do copiloto | Sem viagem: `GPS_RETENTION_HOURS` horas depois de criado, na rodada de limpeza; cada plano novo também apaga os sem viagem com mais de 2 dias. Com viagem: o mesmo prazo do rastro GPS |
 | `trips`, `trip_legs` | Resumo da viagem: início, fim, duração prevista e real, distância, lugares de origem e destino, erro da previsão | Histórico, estatísticas em `GET /insights` e tempo médio de rotinas | Até o usuário apagar |
-| `stats` | Tempo aprendido por trecho de rua, contexto e par origem-destino (média com decaimento) | Prever o tempo das próximas viagens | Até o usuário apagar |
+| `stats` | Tempo aprendido por trecho de rua, padrão geral por tipo de dia e faixa de 30 minutos, contexto e par origem-destino (média com decaimento) | Prever o tempo das próximas viagens | Até o usuário apagar |
 | `anomalies` | Trecho, momento, tempo esperado e observado quando a diferença foi grande | Registro; hoje só a contagem aparece no fim da viagem | Até o usuário apagar |
 | `places` | Lugares frequentes (coordenada, nome dado pelo usuário, se é casa ou trabalho, contagem de visitas) | Sugerir destinos e reconhecer rotinas | Até o usuário apagar |
 | `routines` | Histograma de horários de saída por origem, destino e tipo de dia | Sugestões de saída | Até o usuário apagar |
@@ -41,7 +41,7 @@ No Android e no iOS, a navegação real continua com a tela bloqueada. A chave f
 
 ## Dados agregados
 
-Com o opt-in de `PUT /privacy` ligado, a viagem soma ao usuário agregado (`user_id = '*'` em `stats`) só a duração relativa de cada trecho, com o tipo de dia e a faixa de 30 minutos. A data vai sem horário. Não vai rastro, lugar nem `user_id`, então essa contribuição não pode ser separada depois e continua no agregado mesmo após o usuário apagar os dados.
+Com o opt-in de `PUT /privacy` ligado, a viagem soma ao usuário agregado (`user_id = '*'` em `stats`) só a duração relativa de cada trecho, com o tipo de dia e a faixa de 30 minutos, e o efeito do contexto (chuva, visibilidade, alertas) no tempo total. A mesma duração relativa entra também no padrão geral daquele tipo de dia e faixa (chave `g|dia|faixa`), sem trecho nem lugar. É ele que dá o ETA de pico a quem ainda não tem viagens. A data vai sem horário. Não vai rastro, lugar nem `user_id`, então essa contribuição não pode ser separada depois e continua no agregado mesmo após o usuário apagar os dados.
 
 ## Trânsito ao vivo
 
