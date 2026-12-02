@@ -145,6 +145,38 @@ describe('etapas da viagem e relógio do aparelho', () => {
     });
   });
 
+  it('um t muito à frente da hora estimada do aparelho fica limitado', async () => {
+    const user = await register();
+    const p = await planOn(user, A);
+    const t0 = Date.now() - 10 * MIN;
+    const { body: trip } = await call<{ tripId: string }>(user, 'POST', '/trips', { planId: p.planId, routeIndex: 0, timeZone: TZ, t: t0 });
+    await call(user, 'POST', `/trips/${trip.tripId}/reroute`, { planId: p.planId, routeIndex: 0, t: t0 + 24 * 60 * MIN });
+    const starts = db.prepare('SELECT device_started_at FROM trip_legs WHERE trip_id = ? ORDER BY seq').all(trip.tripId) as { device_started_at: number }[];
+    expect(starts.map((l) => l.device_started_at)).toEqual([t0, t0 + 5 * MIN]);
+  });
+
+  it('etapa gravada sem o início do aparelho numa viagem ancorada nele usa a defasagem', async () => {
+    const right = await tripWithReroute(-10 * MIN);
+    vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
+    // Como se uma versão anterior da API tivesse gravado o recálculo: sem `device_started_at`.
+    const user = await register();
+    await call(user, 'PUT', '/privacy', { shareCrowd: true });
+    const pA = await planOn(user, A);
+    const { body: trip } = await call<{ tripId: string }>(user, 'POST', '/trips', { planId: pA.planId, routeIndex: 0, timeZone: TZ, t: Date.now() - 10 * MIN });
+    const legA = driveOn(A, Date.now() + 1000);
+    vi.setSystemTime(legA.at(-1)!.t + 1000);
+    await call(user, 'POST', `/trips/${trip.tripId}/samples`, { samples: legA.map((s) => ({ ...s, t: s.t - 10 * MIN })) });
+    const pB = await planOn(user, B);
+    vi.setSystemTime(legA.at(-1)!.t);
+    await call(user, 'POST', `/trips/${trip.tripId}/reroute`, { planId: pB.planId, routeIndex: 0 });
+    db.prepare('UPDATE trip_legs SET device_started_at = NULL WHERE trip_id = ? AND seq = 1').run(trip.tripId);
+    const legB = driveOn(B, legA.at(-1)!.t + 2000);
+    vi.setSystemTime(legB.at(-1)!.t + 1000);
+    await call(user, 'POST', `/trips/${trip.tripId}/samples`, { samples: legB.map((s) => ({ ...s, t: s.t - 10 * MIN })) });
+    const finished = (await call<{ learnedSegments: number; arrived: boolean }>(user, 'POST', `/trips/${trip.tripId}/finish`)).body;
+    expect({ learnedSegments: finished.learnedSegments, arrived: finished.arrived, live: liveOf(user.userId) }).toEqual(right);
+  });
+
   it('um lote que chega atrasado entra no ao vivo com o instante em que o trecho terminou', async () => {
     for (const skew of [-10 * MIN, 0, 10 * MIN]) {
       vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
