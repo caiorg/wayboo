@@ -1,0 +1,24 @@
+/* Tema escuro da atribuição do maplibre. As cores vêm do tema em variáveis no contêiner do mapa (MapView.web.tsx).
+   No tema claro a classe não existe e vale o CSS do maplibre. */
+.wayboo-map-dark .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background-color: var(--map-attrib-bg);
+  color: var(--map-attrib-text);
+}
+
+.wayboo-map-dark .maplibregl-ctrl-attrib a {
+  color: var(--map-attrib-link);
+}
+
+.wayboo-map-dark .maplibregl-ctrl-attrib a:hover {
+  color: var(--map-attrib-text);
+}
+
+/* Mesmo "i" do maplibre, com preenchimento claro. Data URI não lê variável CSS. */
+.wayboo-map-dark .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill-rule='evenodd' viewBox='0 0 20 20' fill='%23fff'%3E %3Cpath d='M4 10a6 6 0 1 0 12 0 6 6 0 1 0-12 0m5-3a1 1 0 1 0 2 0 1 1 0 1 0-2 0m0 3a1 1 0 1 1 2 0v3a1 1 0 1 1-2 0'/%3E %3C/svg%3E");
+}
+
+.wayboo-map-dark .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  background-color: rgba(255, 255, 255, 0.08);
+}
