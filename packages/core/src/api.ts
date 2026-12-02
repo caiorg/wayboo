@@ -152,11 +152,18 @@ export const StartTripSchema = z.object({
   planId: z.string().uuid(),
   routeIndex: z.number().int().min(0),
   timeZone: z.string().min(1).max(64),
+  /** Relógio do aparelho (epoch ms) ao iniciar, o mesmo das amostras. Opcional para versões antigas do app. */
+  t: z.number().int().positive().optional(),
 });
 
 export const SamplesSchema = z.object({ samples: z.array(TraceSampleSchema).min(1).max(2000) });
 
-export const RerouteSchema = z.object({ planId: z.string().uuid(), routeIndex: z.number().int().min(0) });
+export const RerouteSchema = z.object({
+  planId: z.string().uuid(),
+  routeIndex: z.number().int().min(0),
+  /** Horário, no relógio do aparelho, da amostra que disparou o recálculo: a etapa nova começa nela. */
+  t: z.number().int().positive().optional(),
+});
 
 export interface FinishTripResponse {
   actualS: number;

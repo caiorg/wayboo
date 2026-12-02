@@ -750,6 +750,8 @@ describe('navegação sem rede', () => {
     expect(s.route).toEqual({ id: 'r2' });
     expect(s.error).toBeNull();
     expect(JSON.parse(mocks.async.get(TRIP_KEY)!).plan.planId).toBe('p2');
+    // A etapa nova começa no fix que saiu da rota, no relógio das amostras.
+    expect(api.reroute).toHaveBeenCalledWith('t1', 'p2', 0, fix.t);
   });
 
   it('o recálculo passa ao navegador novo os avisos de velocidade do anterior', async () => {

@@ -320,11 +320,12 @@ export const api = {
   assistant: (text: string, origin: LatLon) =>
     request<AssistantResponse>('POST', '/assistant', { text, origin, timeZone: timeZone() }, 45000, true),
   suggestions: (p: LatLon) => request<{ suggestions: Suggestion[] }>('GET', `/suggestions?lat=${p.lat}&lon=${p.lon}`, undefined, 30000),
+  // `t` no relógio do aparelho, o mesmo das amostras: o servidor corta as etapas sem misturar com o relógio dele.
   startTrip: (planId: string, routeIndex: number) =>
-    request<{ tripId: string }>('POST', '/trips', { planId, routeIndex, timeZone: timeZone() }),
+    request<{ tripId: string }>('POST', '/trips', { planId, routeIndex, timeZone: timeZone(), t: Date.now() }),
   samples: (tripId: string, samples: TraceSample[]) => request<{ stored: number }>('POST', `/trips/${tripId}/samples`, { samples }),
-  reroute: (tripId: string, planId: string, routeIndex: number) =>
-    request<{ seq: number }>('POST', `/trips/${tripId}/reroute`, { planId, routeIndex }),
+  reroute: (tripId: string, planId: string, routeIndex: number, t: number) =>
+    request<{ seq: number }>('POST', `/trips/${tripId}/reroute`, { planId, routeIndex, t }),
   finishTrip: (tripId: string) => request<FinishTripResponse>('POST', `/trips/${tripId}/finish`, {}),
   // JSON válido sem o formato esperado também vira erro: uma lista ausente quebraria o mapa, e um voto `{}` pareceria aceito.
   alerts: async (b: { minLat: number; minLon: number; maxLat: number; maxLon: number }) => {

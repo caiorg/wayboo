@@ -7,10 +7,8 @@ export const TZ = 'America/Sao_Paulo';
 /** Polyline com precisão 6, o formato que o Valhalla devolve em `shape`. */
 export { encodePolyline } from '@wayboo/core';
 
-/** Rota sintética de ~4,5 km com uma curva, a 12 m/s no roteador. */
-export function makeRoute(): Route {
-  const from: Coord = [-46.65, -23.56];
-  const to: Coord = [-46.62, -23.59];
+/** Rota sintética com uma curva, a 12 m/s no roteador. Com os pontos padrão, tem ~4,5 km. */
+export function makeRoute(from: Coord = [-46.65, -23.56], to: Coord = [-46.62, -23.59]): Route {
   const n = 80;
   const mid: Coord = [(from[0] + to[0]) / 2 + 0.004, (from[1] + to[1]) / 2];
   const geometry: Coord[] = [];

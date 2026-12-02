@@ -112,6 +112,23 @@ describe('observações ao vivo de um rastro', () => {
     ]);
   });
 
+  it('com a defasagem do aparelho, um lote que chegou atrasado mantém o instante real', () => {
+    // Aparelho 10 min atrasado; o lote chega 8 min depois da última amostra.
+    const offset = -10 * MIN;
+    const last = NOW - 8 * MIN + offset;
+    const obs = [{ index: 0, enteredAt: last - 150_000, durationS: 120 }];
+    expect(liveObservations(r, obs, last, NOW, offset)).toEqual([{ seg: 'seg0', t: NOW - 8 * MIN - 30_000, x: Math.log(2) }]);
+    // Sem a defasagem, o trecho parece terminado há 30 s.
+    expect(liveObservations(r, obs, last, NOW)[0]!.t).toBe(NOW - 30_000);
+  });
+
+  it('a defasagem nunca põe uma saída no futuro do servidor', () => {
+    // Defasagem medida menor que a real (aparelho adiantou depois do início): vale o mínimo pela última amostra.
+    const last = NOW + 5 * MIN;
+    const out = liveObservations(r, [{ index: 0, enteredAt: last - 150_000, durationS: 120 }], last, NOW, 0);
+    expect(out[0]!.t).toBe(NOW - 30_000);
+  });
+
   it('descarta saídas fora da janela e trechos curtos demais', () => {
     const out = liveObservations(
       r,
