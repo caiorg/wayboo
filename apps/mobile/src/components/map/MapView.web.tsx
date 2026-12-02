@@ -3,7 +3,7 @@ import { AttributionControl, Map as MlMap, setWorkerUrl, type GeoJSONSource, typ
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import './MapView.web.css';
-import { ALERT_LAYERS, alertIdOf, buildSources, GLYPH_IMAGE_SIZE, layerSpecs, MAP_GLYPHS, SOURCE, type MapViewProps } from './mapData';
+import { ALERT_LAYERS, alertIdOf, buildSources, GLYPH_IMAGE_SIZE, layerSpecs, MAP_GLYPHS, revealCenter, revealTarget, SOURCE, type MapViewProps } from './mapData';
 
 // O Metro não resolve o worker que o maplibre-gl 6 carrega via import.meta.url.
 // O postinstall copia o arquivo para public/, que o Expo serve na raiz.
@@ -143,6 +143,15 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
       );
     } else if (camera.type === 'follow') {
       m.easeTo({ center: camera.center, bearing: camera.bearing, zoom: camera.zoom, pitch: camera.pitch, duration: 900, easing: (t) => t });
+    } else if (camera.type === 'reveal') {
+      // Sem `padding` no easeTo: no maplibre-gl ele fica gravado no mapa e deslocaria o `follow` seguinte.
+      const box = m.getContainer();
+      const to = revealTarget(m.project(camera.point), { width: box.clientWidth, height: box.clientHeight }, camera.inset, camera.always);
+      if (to) {
+        const ground = m.unproject([to.x, to.y]);
+        const center = m.getCenter();
+        m.easeTo({ center: revealCenter([center.lng, center.lat], camera.point, [ground.lng, ground.lat]), duration: 500 });
+      }
     } else {
       m.flyTo({ center: camera.center, zoom: camera.zoom, duration: 800 });
     }

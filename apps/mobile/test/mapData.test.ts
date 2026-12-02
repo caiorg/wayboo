@@ -1,6 +1,6 @@
 import type { SlowSpot } from '@wayboo/core';
 import { describe, expect, it, vi } from 'vitest';
-import { buildSources, freshSlowSpots, layerSpecs, LIVE_TRAFFIC_COLOR, SOURCE, type MapData } from '../src/components/map/mapData';
+import { buildSources, freshSlowSpots, layerSpecs, LIVE_TRAFFIC_COLOR, REVEAL_MARGIN, revealCenter, revealTarget, SOURCE, type MapData } from '../src/components/map/mapData';
 
 // O tema real puxa react-native e o store; o mapa só precisa das cores e ícones dos alertas.
 vi.mock('@/lib/theme', () => ({ ALERT_COLORS: {}, ALERT_ICONS: {} }));
@@ -59,5 +59,75 @@ describe('trânsito ao vivo no mapa', () => {
     const native = Object.values(SOURCE).flatMap((src) => layers.filter((l) => l.source === src).map((l) => l.id));
     expect(native).toEqual(web);
     expect(web.indexOf('spots-heat')).toBeLessThan(web.indexOf('routes-casing'));
+  });
+});
+
+describe('revealTarget', () => {
+  // Pixel 5: 393 x 851 pt, folha cobrindo os 400 pt de baixo e o topo até 100 pt. Meio da área livre: (196,5; 275,5).
+  const size = { width: 393, height: 851 };
+  const inset = { top: 100, bottom: 400, left: 0, right: 0 };
+
+  it('não move quando o marcador já aparece acima da folha', () => {
+    expect(revealTarget({ x: 200, y: 300 }, size, inset, false)).toBeNull();
+  });
+
+  it('marcador sob a folha vai para o meio da área livre', () => {
+    expect(revealTarget({ x: 100, y: 700 }, size, inset, false)).toEqual({ x: 196.5, y: 275.5 });
+  });
+
+  it('marcador encostado na folha, dentro da folga, também move', () => {
+    expect(revealTarget({ x: 200, y: 851 - 400 - REVEAL_MARGIN + 1 }, size, inset, false)).not.toBeNull();
+  });
+
+  it('marcador sob o topo ou fora da tela move', () => {
+    expect(revealTarget({ x: 200, y: 50 }, size, inset, false)).not.toBeNull();
+    expect(revealTarget({ x: -20, y: 300 }, size, inset, false)).not.toBeNull();
+  });
+
+  it('com always, centraliza mesmo visível', () => {
+    expect(revealTarget({ x: 196.5, y: 300 }, size, inset, true)).toEqual({ x: 196.5, y: 275.5 });
+  });
+
+  it('painel lateral desloca o meio para a direita', () => {
+    const side = { top: 10, bottom: 0, left: 452, right: 72 };
+    expect(revealTarget({ x: 200, y: 400 }, { width: 1280, height: 800 }, side, false)).toEqual({ x: 830, y: 405 });
+  });
+});
+
+describe('revealCenter', () => {
+  // Câmera de brinquedo com perspectiva: a escala vertical muda com a distância, como no mapa inclinado da navegação.
+  // Depende só do chão relativo ao centro, como a projeção real com zoom, inclinação e rumo fixos.
+  const SCALE = 512 * 2 ** 16; // px por unidade de Mercator (zoom 16,5 arredondado)
+  const W = 393;
+  const H = 727;
+  const merc = ([lon, lat]: [number, number]): [number, number] => [(lon / 360) * SCALE, (-Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)) * SCALE];
+  const fromMerc = (x: number, y: number): [number, number] => [(x / SCALE) * 360, (Math.atan(Math.exp((-y / SCALE) * 2 * Math.PI)) * 360) / Math.PI - 90];
+  const tilt = 0.0015;
+  const project = (p: [number, number], c: [number, number]) => {
+    const [px, py] = merc(p);
+    const [cx, cy] = merc(c);
+    const dy = py - cy;
+    const k = 1 / (1 - dy * tilt); // mais perto da câmera (embaixo) fica maior
+    return { x: W / 2 + (px - cx) * k, y: H / 2 + dy * k };
+  };
+  const unproject = (s: { x: number; y: number }, c: [number, number]): [number, number] => {
+    const [cx, cy] = merc(c);
+    const sy = s.y - H / 2;
+    const dy = sy / (1 + sy * tilt);
+    const k = 1 / (1 - dy * tilt);
+    return fromMerc(cx + (s.x - W / 2) / k, cy + dy);
+  };
+
+  it('com perspectiva, o marcador cai exatamente no alvo', () => {
+    const center: [number, number] = [-46.63, -23.55];
+    const marker = unproject({ x: 120, y: 650 }, center);
+    const target = { x: 196.5, y: 230 };
+    const next = revealCenter(center, marker, unproject(target, center));
+    const landed = project(marker, next);
+    expect(landed.x).toBeCloseTo(target.x, 3);
+    expect(landed.y).toBeCloseTo(target.y, 3);
+    // Subtrair pixels da tela, como na primeira versão, erra o alvo com perspectiva.
+    const naive = unproject({ x: W / 2 + 120 - target.x, y: H / 2 + 650 - target.y }, center);
+    expect(Math.abs(project(marker, naive).y - target.y)).toBeGreaterThan(20);
   });
 });

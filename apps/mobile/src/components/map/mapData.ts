@@ -20,10 +20,57 @@ export interface MapData {
   puck: { lat: number; lon: number; heading: number | null; accuracy?: number | null } | null;
 }
 
+/** Distância em pt de cada borda do mapa até a área que nenhum painel cobre. */
+export interface ScreenInset {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/**
+ * `reveal` move o mapa sem mudar zoom, inclinação nem rumo, para `point` cair no meio da área livre de `inset`.
+ * Com `always` falso, só move se o ponto estiver fora dessa área.
+ */
 export type CameraCommand =
-  | { type: 'fit'; bounds: [number, number, number, number]; padding: { top: number; bottom: number; left: number; right: number } }
+  | { type: 'fit'; bounds: [number, number, number, number]; padding: ScreenInset }
   | { type: 'follow'; center: Coord; bearing: number; zoom: number; pitch: number }
-  | { type: 'center'; center: Coord; zoom: number };
+  | { type: 'center'; center: Coord; zoom: number }
+  | { type: 'reveal'; point: Coord; inset: ScreenInset; always: boolean };
+
+/** Folga em pt em volta do ponto de `reveal`: raio do maior marcador de alerta mais o selo de contagem. */
+export const REVEAL_MARGIN = 28;
+
+/**
+ * Ponto da tela, em pt, onde `at` deve cair: o meio da área livre de `inset`.
+ * `null` quando `at` já está na área livre, com `REVEAL_MARGIN` de folga, e `always` é falso.
+ */
+export function revealTarget(
+  at: { x: number; y: number },
+  size: { width: number; height: number },
+  inset: ScreenInset,
+  always: boolean,
+): { x: number; y: number } | null {
+  const inside =
+    at.x >= inset.left + REVEAL_MARGIN &&
+    at.x <= size.width - inset.right - REVEAL_MARGIN &&
+    at.y >= inset.top + REVEAL_MARGIN &&
+    at.y <= size.height - inset.bottom - REVEAL_MARGIN;
+  if (inside && !always) return null;
+  return { x: (inset.left + size.width - inset.right) / 2, y: (inset.top + size.height - inset.bottom) / 2 };
+}
+
+const mercY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+const latOf = (y: number) => (Math.atan(Math.exp(y)) * 360) / Math.PI - 90;
+
+/**
+ * Novo centro para `point` ficar onde hoje está `ground`, o ponto do chão sob o alvo na tela (`unproject` do alvo).
+ * Com zoom, inclinação e rumo fixos, mover o centro desloca todo o chão pelo mesmo vetor em Mercator, então o
+ * resultado vale também com o mapa inclinado da navegação. Subtrair pixels da tela não vale: a perspectiva muda a escala.
+ */
+export function revealCenter(center: Coord, point: Coord, ground: Coord): Coord {
+  return [center[0] + point[0] - ground[0], latOf(mercY(center[1]) + mercY(point[1]) - mercY(ground[1]))];
+}
 
 export interface MapViewProps {
   theme: Theme;
@@ -38,7 +85,7 @@ export interface MapViewProps {
    * Sem GPS, é a referência de origem e de "Alertas por perto".
    */
   onCenterChange?: (center: Coord) => void;
-  /** Toque num marcador de alerta. `id` é o alerta mostrado no marcador; o grupo sai de `groupIdsOf`. */
+  /** Toque num marcador de alerta. `id` é o alerta mostrado no marcador; o grupo sai de `groupOf`. */
   onAlertPress?: (id: string) => void;
   /**
    * Espaço em pt que a atribuição deixa livre: acima dos painéis de baixo, à direita do painel lateral e à esquerda

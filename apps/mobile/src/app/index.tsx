@@ -1,4 +1,4 @@
-import { haversine, LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
+import { haversine, LIVE_WINDOW_MS, type Brief, type Coord, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
@@ -11,7 +11,7 @@ import { RouteSheet } from '@/components/RouteSheet';
 import { SearchPanel } from '@/components/SearchPanel';
 import { Card, IconButton, T } from '@/components/ui';
 import { fitWithPinned, useScreenReader } from '@/lib/a11y';
-import { alertsBox, alertsByIds, alertsInOrder, groupIdsOf, mergeAlerts, nearbyAlertIds, upsertAlerts } from '@/lib/alertGroups';
+import { alertsBox, alertsByIds, alertsInOrder, groupOf, mergeAlerts, nearbyAlertIds, upsertAlerts } from '@/lib/alertGroups';
 import { AiKeyError, api, ApiError, RegistrationLimitError, type GeocodeResult } from '@/lib/api';
 import { checkReportAccuracy } from '@/lib/gpsAccuracy';
 import { startLocation, useLocationStore } from '@/lib/location';
@@ -72,6 +72,8 @@ export default function MapScreen() {
   const userPicked = useRef(false);
   const lastHeading = useRef(0);
   const mapCenter = useRef<[number, number]>(SAO_PAULO);
+  /** Marcador tocado que espera a folha de alertas medir a altura para ser mostrado acima dela. */
+  const revealAt = useRef<Coord | null>(null);
 
   const command = useCallback((c: CameraCommand) => setCamera({ ...c, nonce: ++nonce.current }), []);
   const notify = useCallback((text: string) => {
@@ -312,6 +314,8 @@ export default function MapScreen() {
     if (!ids.length) return;
     setReporting(false);
     setSelectedAlerts({ ids, nearby: true });
+    // A lista por perto não tem um marcador só para mostrar.
+    revealAt.current = null;
     if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(ids.length === 1 ? '1 alerta por perto' : `${ids.length} alertas por perto`);
   };
 
@@ -340,11 +344,13 @@ export default function MapScreen() {
   };
 
   // Câmera acompanha o carro durante a navegação, até o usuário arrastar o mapa.
+  // Com a folha de alertas aberta, o mapa fica no marcador tocado e volta ao carro quando ela fecha.
+  const alertOpen = selectedAlerts !== null;
   useEffect(() => {
-    if (session.status !== 'navigating' || !follow || !session.nav) return;
+    if (session.status !== 'navigating' || !follow || alertOpen || !session.nav) return;
     if (fix?.heading != null && (fix.speed ?? 1) > 0.8) lastHeading.current = fix.heading;
     command({ type: 'follow', center: session.nav.snapped, bearing: lastHeading.current, zoom: 16.5, pitch: 55 });
-  }, [session.nav, session.status, follow, fix, command]);
+  }, [session.nav, session.status, follow, alertOpen, fix, command]);
 
   const navigating = session.status === 'navigating';
 
@@ -407,16 +413,37 @@ export default function MapScreen() {
   useEffect(() => {
     if (selectedAlerts && sheetAlerts.length === 0) setSelectedAlerts(null);
   }, [selectedAlerts, sheetAlerts.length]);
+  /**
+   * Põe o marcador tocado no meio da área que a folha de alertas e o topo deixam livres. Fora da navegação, só
+   * quando a folha ou o topo o cobririam. Na navegação, sempre: a câmera saiu do carro e o marcador costuma ficar à frente dele.
+   */
+  const revealAlert = (point: Coord, sheet: number) =>
+    command({
+      type: 'reveal',
+      point,
+      inset: wide
+        ? { top: insets.top + 10, bottom: 0, left: SIDE_PANEL_LEFT + SIDE_PANEL_WIDTH, right: BUTTON_COLUMN }
+        : { top: insets.top + (navigating ? 150 : 80), bottom: sheet + insets.bottom + 10, left: 0, right: 0 },
+      always: navigating,
+    });
+  const onSheetLayout = (e: LayoutChangeEvent) => {
+    if (revealAt.current) revealAlert(revealAt.current, e.nativeEvent.layout.height);
+    revealAt.current = null;
+  };
+  // A `key` do grupo recria a folha a cada marcador tocado: o `onLayout` sempre traz a altura da folha nova,
+  // que muda com o número de alertas e as notas, mesmo trocando de marcador com a folha aberta.
   const alertSheet =
     sheetAlerts.length > 0 ? (
-      <AlertSheet
-        alerts={sheetAlerts}
-        title={selectedAlerts?.nearby ? 'Alertas por perto' : undefined}
-        distances={sheetDistances}
-        pending={voting}
-        onVote={(a, up) => void vote(a, up)}
-        onClose={() => setSelectedAlerts(null)}
-      />
+      <View key={selectedAlerts ? `${selectedAlerts.nearby}:${selectedAlerts.ids.join()}` : undefined} onLayout={onSheetLayout}>
+        <AlertSheet
+          alerts={sheetAlerts}
+          title={selectedAlerts?.nearby ? 'Alertas por perto' : undefined}
+          distances={sheetDistances}
+          pending={voting}
+          onVote={(a, up) => void vote(a, up)}
+          onClose={() => setSelectedAlerts(null)}
+        />
+      </View>
     ) : null;
 
   const panelStyle = wide ? [styles.sidePanel, { top: insets.top + 84 }] : [styles.bottomPanel, { paddingBottom: insets.bottom + 10 }];
@@ -449,8 +476,11 @@ export default function MapScreen() {
         onAlertPress={(id) => {
           // Com o cartão de chegada aberto, a folha ficaria escondida e apareceria sozinha depois.
           if (session.status === 'arrived') return;
+          const g = groupOf(mapData.alerts, id);
+          if (!g) return;
           setReporting(false);
-          setSelectedAlerts({ ids: groupIdsOf(mapData.alerts, id), nearby: false });
+          setSelectedAlerts({ ids: g.alerts.map((a) => a.id), nearby: false });
+          revealAt.current = [g.lon, g.lat];
         }}
       />
 
@@ -459,7 +489,16 @@ export default function MapScreen() {
           <NavBanner nav={session.nav} rerouting={session.rerouting} simulated={session.simulated} />
           {!follow ? (
             <View style={[styles.recenter, { bottom: insets.bottom + 110 }]}>
-              <IconButton icon="crosshairs-gps" label="Recentralizar" onPress={() => setFollow(true)} active />
+              <IconButton
+                icon="crosshairs-gps"
+                label="Recentralizar"
+                onPress={() => {
+                  // Com a folha de alertas aberta, o acompanhamento fica pausado; recentralizar fecha a folha.
+                  setSelectedAlerts(null);
+                  setFollow(true);
+                }}
+                active
+              />
             </View>
           ) : null}
           {reporting ? (
