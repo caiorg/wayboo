@@ -22,7 +22,7 @@ function defaultApiUrl(): string {
 export const DEFAULT_API_URL = defaultApiUrl();
 
 /**
- * Até a versão 0, o app gravava a URL padrão como se o usuário a tivesse escolhido. Num build de
+ * Antes de `apiUrlMigrated`, o app gravava a URL padrão como se o usuário a tivesse escolhido. Num build de
  * desenvolvimento, uma URL de rede local na porta 8787 ou de túnel rápido do `cloudflared` foi, quase
  * sempre, o IP do Metro ou o `EXPO_PUBLIC_API_URL` de uma abertura anterior. Fora dele, não há IP do
  * Metro, e qualquer outra URL gravada foi escolhida em Ajustes.
@@ -219,6 +219,11 @@ interface Settings {
   avoidHighways: boolean;
   /** `null`: a IA do servidor. */
   ai: AiChoice | null;
+  /**
+   * Os ajustes já passaram pela limpeza da URL padrão gravada por versões anteriores. Um campo, e não
+   * `version` do persist: um build anterior descarta ajustes de versão desconhecida e troca a identidade.
+   */
+  apiUrlMigrated: boolean;
   set: (patch: Partial<Omit<Settings, 'set' | 'setCredential' | 'resetIdentity' | 'userId' | 'credentials'>>) => void;
   setCredential: (apiUrl: string, credential: DeviceCredential) => void;
   /** Depois de apagar os dados: descarta a credencial de `apiUrl` e gera outro `userId`, que o servidor adota como usuário novo. */
@@ -230,6 +235,9 @@ let finishHydration: (error: unknown) => void = () => {};
 export const settingsHydration = new Promise<unknown>((resolve) => {
   finishHydration = resolve;
 });
+
+/** A hidratação limpou a URL antiga: falta gravar o resultado, que o `setItem` recusa antes de `hasHydrated`. */
+let apiUrlMigrationPending = false;
 
 export const useSettings = create<Settings>()(
   persist(
@@ -244,6 +252,7 @@ export const useSettings = create<Settings>()(
       avoidTolls: false,
       avoidHighways: false,
       ai: null,
+      apiUrlMigrated: true,
       set: (patch) => set(patch),
       setCredential: (apiUrl, credential) =>
         set((s) => ({ credentials: { ...s.credentials, [normalizeApiUrl(apiUrl)]: credential } })),
@@ -256,21 +265,29 @@ export const useSettings = create<Settings>()(
     {
       name: 'wayboo-settings',
       storage: settingsStorage,
-      version: 1,
       // A URL padrão fica fora do AsyncStorage: sem URL gravada, a hidratação mantém a desta abertura.
       partialize: ({ apiUrl, ...rest }) =>
         (normalizeApiUrl(apiUrl) === normalizeApiUrl(DEFAULT_API_URL) ? rest : { ...rest, apiUrl }) as Settings,
-      migrate: (persisted, version) => {
-        const state = persisted as Partial<Settings>;
-        if (version >= 1 || state.apiUrl === undefined || !isOldDevDefault(state.apiUrl)) return state as Settings;
-        const { apiUrl: _oldDefault, ...rest } = state;
-        return rest as Settings;
+      merge: (persisted, current) => {
+        const state = (persisted ?? {}) as Partial<Settings>;
+        if (persisted === undefined || state.apiUrlMigrated) return { ...current, ...state };
+        apiUrlMigrationPending = true;
+        const { apiUrl, ...rest } = state;
+        const kept = apiUrl !== undefined && !isOldDevDefault(apiUrl) ? { apiUrl } : {};
+        return { ...current, ...rest, ...kept, apiUrlMigrated: true };
       },
       // O zustand não marca `hasHydrated` nem avisa `onFinishHydration` quando a leitura falha.
       onRehydrateStorage: () => (_state, error) => finishHydration(error ?? null),
     },
   ),
 );
+
+// Só depois de uma leitura bem-sucedida: com falha, o estado em memória é o padrão e não pode ir para o disco.
+useSettings.persist.onFinishHydration(() => {
+  if (!apiUrlMigrationPending) return;
+  apiUrlMigrationPending = false;
+  useSettings.setState({});
+});
 
 export function timeZone(): string {
   try {

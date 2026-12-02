@@ -164,7 +164,8 @@ describe('token do aparelho', () => {
 });
 
 describe('chave antiga trajeto-settings', () => {
-  const saved = JSON.stringify({ state: { userId: 'local-1', credentials: {}, apiUrl: URL_A, voice: false }, version: 0 });
+  // Já migrado: estes testes cobrem só a troca de chave, sem a gravação da limpeza da URL.
+  const saved = JSON.stringify({ state: { userId: 'local-1', credentials: {}, apiUrl: URL_A, voice: false, apiUrlMigrated: true }, version: 0 });
 
   it('sem a chave nova, move o valor da antiga para ela', async () => {
     h.async.set('trajeto-settings', saved);
@@ -214,8 +215,8 @@ describe('navegação com a tela bloqueada', () => {
 describe('URL da API', () => {
   const METRO_1 = '192.168.0.10:8081';
   const METRO_2 = '192.168.0.20:8081';
-  const seed = (apiUrl: string, version: number) =>
-    h.async.set('wayboo-settings', JSON.stringify({ state: { userId: 'local-1', credentials: {}, apiUrl }, version }));
+  const seed = (apiUrl: string, apiUrlMigrated?: boolean) =>
+    h.async.set('wayboo-settings', JSON.stringify({ state: { userId: 'local-1', credentials: {}, apiUrl, apiUrlMigrated }, version: 0 }));
 
   it('sem URL escolhida, segue o IP do Metro a cada abertura e não grava o padrão', async () => {
     h.hostUri = METRO_1;
@@ -223,7 +224,7 @@ describe('URL da API', () => {
     expect(first.useSettings.getState().apiUrl).toBe('http://192.168.0.10:8787');
     first.useSettings.getState().set({ voice: false });
     await vi.waitFor(() => expect(savedJson()).toContain('"voice":false'));
-    expect(savedJson()).not.toContain('apiUrl');
+    expect(savedJson()).not.toContain('"apiUrl"');
 
     h.hostUri = METRO_2;
     const reopened = await openApp();
@@ -248,36 +249,37 @@ describe('URL da API', () => {
     useSettings.getState().set({ apiUrl: 'https://wayboo.example' });
     await vi.waitFor(() => expect(savedJson()).toContain('https://wayboo.example'));
     useSettings.getState().set({ apiUrl: `${DEFAULT_API_URL}/` });
-    await vi.waitFor(() => expect(savedJson()).not.toContain('apiUrl'));
+    await vi.waitFor(() => expect(savedJson()).not.toContain('"apiUrl"'));
   });
 
   it.each(['http://192.168.0.10:8787', 'http://10.0.2.2:8787', 'http://localhost:8787/', 'https://abc-def.trycloudflare.com'])(
     'migra o padrão antigo %s gravado por versões anteriores',
     async (old) => {
-      seed(old, 0);
+      seed(old);
       h.hostUri = METRO_2;
       const { useSettings } = await openApp();
       expect(useSettings.getState().apiUrl).toBe('http://192.168.0.20:8787');
       expect(useSettings.getState().userId).toBe('local-1');
-      useSettings.getState().set({ voice: false });
-      await vi.waitFor(() => expect(savedJson()).toContain('"version":1'));
-      expect(savedJson()).not.toContain('apiUrl');
+      // Grava a migração sem esperar outra mudança; a versão continua 0 para os builds anteriores.
+      await vi.waitFor(() => expect(savedJson()).toContain('"apiUrlMigrated":true'));
+      expect(savedJson()).not.toContain('"apiUrl"');
+      expect(savedJson()).toContain('"version":0');
     },
   );
 
   it('na migração, mantém a URL que não foi padrão', async () => {
-    seed('https://wayboo.example', 0);
+    seed('https://wayboo.example');
     h.hostUri = METRO_2;
     expect((await openApp()).useSettings.getState().apiUrl).toBe('https://wayboo.example');
   });
 
   it('na migração, mantém a URL de rede local num build sem Metro', async () => {
-    seed('http://192.168.0.10:8787', 0);
+    seed('http://192.168.0.10:8787');
     expect((await openApp()).useSettings.getState().apiUrl).toBe('http://192.168.0.10:8787');
   });
 
   it('depois da migração, mantém outra máquina da rede escolhida em Ajustes', async () => {
-    seed('http://192.168.0.30:8787', 1);
+    seed('http://192.168.0.30:8787', true);
     h.hostUri = METRO_2;
     expect((await openApp()).useSettings.getState().apiUrl).toBe('http://192.168.0.30:8787');
   });
