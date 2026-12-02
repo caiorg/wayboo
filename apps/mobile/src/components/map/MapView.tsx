@@ -65,7 +65,9 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
       onRegionWillChange={(e) => {
         if (e.nativeEvent.userInteraction) onUserPan?.();
       }}
-      onRegionDidChange={(e) => onCenterChange?.([e.nativeEvent.center[0], e.nativeEvent.center[1]])}
+      onRegionDidChange={(e) => {
+        if (e.nativeEvent.userInteraction) onCenterChange?.([e.nativeEvent.center[0], e.nativeEvent.center[1]]);
+      }}
     >
       <Camera ref={cameraRef} initialViewState={{ center: initialCenter, zoom: 13 }} />
       <Images images={images} />

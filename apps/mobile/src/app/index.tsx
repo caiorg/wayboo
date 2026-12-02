@@ -1,6 +1,6 @@
 import { haversine, LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/map/MapView';
@@ -10,6 +10,7 @@ import { AlertSheet, ArrivalCard, ReportSheet, SuggestionCard } from '@/componen
 import { RouteSheet } from '@/components/RouteSheet';
 import { SearchPanel } from '@/components/SearchPanel';
 import { Card, IconButton, T } from '@/components/ui';
+import { fitWithPinned, useScreenReader } from '@/lib/a11y';
 import { alertsBox, alertsByIds, alertsInOrder, groupIdsOf, mergeAlerts, nearbyAlertIds, upsertAlerts } from '@/lib/alertGroups';
 import { AiKeyError, api, ApiError, RegistrationLimitError, type GeocodeResult } from '@/lib/api';
 import { checkReportAccuracy } from '@/lib/gpsAccuracy';
@@ -28,31 +29,6 @@ const FAB_TOP = 84;
 const FAB_SIZE = 48;
 const FAB_GAP = 10;
 const FAB_MARGIN = 6;
-
-/**
- * Botões da coluna que cabem (`count`), de cima para baixo, com `nearby` por último. Com leitor de tela,
- * `nearby` é o único caminho até os alertas e fica no lugar do último que caberia.
- */
-function fitFabs(fabs: ReactElement[], nearby: ReactElement | null, count: number, screenReader: boolean): ReactElement[] {
-  const all = nearby ? [...fabs, nearby] : fabs;
-  if (!nearby || !screenReader || count < 1 || count >= all.length) return all.slice(0, count);
-  return [...fabs.slice(0, count - 1), nearby];
-}
-
-/** Leitor de tela ligado. Na web, o react-native-web sempre responde que sim. */
-function useScreenReader(): boolean {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isScreenReaderEnabled().then((v) => alive && setOn(v));
-    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn);
-    return () => {
-      alive = false;
-      sub.remove();
-    };
-  }, []);
-  return on;
-}
 
 export default function MapScreen() {
   const t = useTheme();
@@ -513,7 +489,7 @@ export default function MapScreen() {
           </View>
 
           <View style={[styles.fabs, { top: insets.top + FAB_TOP }]} pointerEvents="box-none">
-            {fitFabs(
+            {fitWithPinned(
               [
                 <IconButton key="learn" icon="brain" label="Aprendizado" onPress={() => router.push('/insights')} color={t.learn} />,
                 <IconButton key="settings" icon="cog-outline" label="Ajustes" onPress={() => router.push('/settings')} />,

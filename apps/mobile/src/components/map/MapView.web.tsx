@@ -89,7 +89,9 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
     m.on('style.load', () => install(m));
     m.on('contextmenu', (e: MapMouseEvent) => latest.current.onLongPress?.({ lat: e.lngLat.lat, lon: e.lngLat.lng }));
     m.on('dragstart', () => latest.current.onUserPan?.());
-    m.on('moveend', () => {
+    // Só movimentos do usuário trazem `originalEvent`; os do `fitBounds` e do `easeTo` do app, não.
+    m.on('moveend', (e: { originalEvent?: unknown }) => {
+      if (!e.originalEvent) return;
       const c = m.getCenter();
       latest.current.onCenterChange?.([c.lng, c.lat]);
     });
