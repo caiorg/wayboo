@@ -154,10 +154,15 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
     corner.style.right = `${insetRight}px`;
   }, [insetBottom, insetLeft, insetRight]);
 
+  // `classList`, não `className`: o React reescreveria o atributo e apagaria o `maplibregl-map` que o maplibre põe neste elemento.
+  useEffect(() => {
+    el.current?.classList.toggle('wayboo-map-dark', theme.dark);
+  }, [theme.dark]);
+
   // As variáveis só valem com a classe; no tema claro fica o CSS do maplibre.
   const attribVars = theme.dark
     ? ({ '--map-attrib-bg': theme.surface, '--map-attrib-text': theme.text, '--map-attrib-link': theme.textMuted } as CSSProperties)
     : undefined;
   // `zIndex: 0` prende o z-index 2 dos controles do maplibre dentro do mapa: os painéis por cima recebem o toque.
-  return <div ref={el} className={theme.dark ? 'wayboo-map-dark' : undefined} style={{ position: 'absolute', inset: 0, zIndex: 0, ...attribVars }} />;
+  return <div ref={el} style={{ position: 'absolute', inset: 0, zIndex: 0, ...attribVars }} />;
 }
