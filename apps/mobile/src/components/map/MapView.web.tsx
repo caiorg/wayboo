@@ -1,7 +1,8 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { AttributionControl, Map as MlMap, setWorkerUrl, type GeoJSONSource, type LayerSpecification, type MapMouseEvent } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import './MapView.web.css';
 import { ALERT_LAYERS, alertIdOf, buildSources, GLYPH_IMAGE_SIZE, layerSpecs, MAP_GLYPHS, SOURCE, type MapViewProps } from './mapData';
 
 // O Metro não resolve o worker que o maplibre-gl 6 carrega via import.meta.url.
@@ -153,6 +154,15 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
     corner.style.right = `${insetRight}px`;
   }, [insetBottom, insetLeft, insetRight]);
 
+  // `classList`, não `className`: o React reescreveria o atributo e apagaria o `maplibregl-map` que o maplibre põe neste elemento.
+  useEffect(() => {
+    el.current?.classList.toggle('wayboo-map-dark', theme.dark);
+  }, [theme.dark]);
+
+  // As variáveis só valem com a classe; no tema claro fica o CSS do maplibre.
+  const attribVars = theme.dark
+    ? ({ '--map-attrib-bg': theme.surface, '--map-attrib-text': theme.text, '--map-attrib-link': theme.textMuted } as CSSProperties)
+    : undefined;
   // `zIndex: 0` prende o z-index 2 dos controles do maplibre dentro do mapa: os painéis por cima recebem o toque.
-  return <div ref={el} style={{ position: 'absolute', inset: 0, zIndex: 0 }} />;
+  return <div ref={el} style={{ position: 'absolute', inset: 0, zIndex: 0, ...attribVars }} />;
 }
