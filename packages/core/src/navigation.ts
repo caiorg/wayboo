@@ -107,7 +107,22 @@ export function createNavigator(route: Route, opts: NavigatorOptions = {}) {
   // Primeiro trecho com limite em que o carro esteve nesta rota, e onde entrou nele.
   let firstSpan: { beginIdx: number; point: Coord; heading: number } | null = null;
   let lastSpan: SpeedWarnings['last'] = null;
-  const pathCum = new WeakMap<WarnedSpeedLimit, number[]>();
+  // Distâncias, rumos e caixa de cada trecho avisado, calculados uma vez: o casamento roda a cada fix.
+  const pathInfo = new WeakMap<WarnedSpeedLimit, { cum: number[]; headings: number[]; box: [number, number, number, number] }>();
+  const infoOf = (w: WarnedSpeedLimit) => {
+    let info = pathInfo.get(w);
+    if (!info) {
+      const lons = w.path.map((c) => c[0]);
+      const lats = w.path.map((c) => c[1]);
+      info = {
+        cum: cumulativeDistances(w.path),
+        headings: w.path.slice(1).map((c, i) => bearing(w.path[i]!, c)),
+        box: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)],
+      };
+      pathInfo.set(w, info);
+    }
+    return info;
+  };
 
   /**
    * O trecho continua o último da rota anterior: o carro não passou por outro trecho e segue no mesmo
@@ -121,15 +136,23 @@ export function createNavigator(route: Route, opts: NavigatorOptions = {}) {
     haversine(carried.point, firstSpan.point) <= CARRIED_MATCH_M &&
     bearingDiff(carried.heading, firstSpan.heading) <= WARNED_MATCH_DEG;
 
-  /** O carro, em `point` com rumo `heading`, está num trecho com limite `kmh` já avisado, no mesmo sentido. */
-  const wasWarned = (kmh: number, point: Coord, heading: number): boolean =>
-    warned.some((w) => {
+  /**
+   * O carro, em `point` com rumo `heading`, está num trecho com limite `kmh` já avisado, no mesmo sentido.
+   * Só valem os segmentos no mesmo sentido: numa geometria com ida e volta, a passagem contrária não conta.
+   */
+  const wasWarned = (kmh: number, point: Coord, heading: number): boolean => {
+    // Margem da caixa em graus, folgada para a latitude do ponto.
+    const padLat = WARNED_MATCH_M / 111_000;
+    const padLon = padLat / Math.max(0.01, Math.cos((point[1] * Math.PI) / 180));
+    return warned.some((w) => {
       if (w.kmh !== kmh || w.path.length < 2) return false;
-      let wc = pathCum.get(w);
-      if (!wc) pathCum.set(w, (wc = cumulativeDistances(w.path)));
-      const p = projectOnPolyline(w.path, wc, point);
-      return p.offsetM <= WARNED_MATCH_M && bearingDiff(heading, bearing(w.path[p.index]!, w.path[p.index + 1]!)) <= WARNED_MATCH_DEG;
+      const { cum: wc, headings, box } = infoOf(w);
+      if (point[0] < box[0] - padLon || point[0] > box[2] + padLon || point[1] < box[1] - padLat || point[1] > box[3] + padLat) return false;
+      return headings.some(
+        (h, i) => bearingDiff(heading, h) <= WARNED_MATCH_DEG && projectOnPolyline(w.path, wc, point, i, i + 1).offsetM <= WARNED_MATCH_M,
+      );
     });
+  };
   const rememberWarned = (span: SpeedLimitSpan) => {
     warned.push({ kmh: span.kmh, path: coords.slice(span.beginIdx, span.endIdx + 1) });
     if (warned.length > MAX_WARNED) warned.shift();

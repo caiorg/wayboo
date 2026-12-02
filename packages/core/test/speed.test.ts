@@ -318,6 +318,23 @@ describe('aviso de velocidade depois de um recálculo', () => {
     expect(drive(nav, 15.8, 3, 60, 10_000)).toEqual(['Atenção: limite de 30 km/h', 'Atenção: limite de 40 km/h']);
   });
 
+  it('com ida e volta no trecho avisado, casa com a passagem no mesmo sentido', () => {
+    // Trecho avisado na volta de um retorno: a geometria vai de 0 a 10 e volta a 0 pela pista ao lado, ~2 m
+    // ao sul. O carro passa sobre a pista da ida, a mais próxima, mas no sentido da volta.
+    const back = line(9, 0).map(([lon, lat]): Coord => [lon, lat - 0.00002]);
+    const speedWarnings = { spans: [{ kmh: 40, path: [...line(0, 10), ...back] }], last: null };
+    // A rota nova chega pelo leste, passa por um trecho de 30 e entra na volta já avisada.
+    const nav = createNavigator(
+      routeOn(line(16, 2), [
+        { beginIdx: 0, endIdx: 7, kmh: 30 },
+        { beginIdx: 7, endIdx: 14, kmh: 40 },
+      ]),
+      { speedWarnings },
+    );
+    nav.update(at(15.9, 20, 0));
+    expect(drive(nav, 15.8, 3, 60, 10_000)).toEqual(['Atenção: limite de 30 km/h']);
+  });
+
   it('entre pernas, os trechos vizinhos com o mesmo limite viram um e o aviso sai uma vez', () => {
     // Como o roteador monta a rota: a perna 2 começa no último ponto da perna 1.
     const spans: SpeedLimitSpan[] = [];
