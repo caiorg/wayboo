@@ -213,7 +213,10 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   });
 
   app.get('/geocode', async (req) => {
-    const q = z.object({ q: z.string().min(2).max(200), lat: z.coerce.number().optional(), lon: z.coerce.number().optional() }).parse(req.query);
+    const { lat, lon } = LatLonSchema.shape;
+    const q = z
+      .object({ q: z.string().min(2).max(200), lat: z.coerce.number().pipe(lat).optional(), lon: z.coerce.number().pipe(lon).optional() })
+      .parse(req.query);
     const near = q.lat !== undefined && q.lon !== undefined ? { lat: q.lat, lon: q.lon } : undefined;
     return { results: await geocode(q.q, near) };
   });
