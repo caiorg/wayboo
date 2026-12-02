@@ -42,7 +42,8 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/withoutBackgroundFetch"
     ],
     "experiments": {
       "typedRoutes": true
