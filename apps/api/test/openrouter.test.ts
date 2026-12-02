@@ -138,11 +138,17 @@ describe('openRouterProvider', () => {
     }
   });
 
-  it('repassa o erro de `choices[0].error` devolvido com HTTP 200', async () => {
+  it('repassa o código do erro de `choices[0].error` devolvido com HTTP 200, sem o texto do provedor', async () => {
     const or = fakeOpenRouter({ catalog: () => catalog([['structured_outputs']]), content: '', chat: choiceError(502, 'Provider returned error') });
     const p = openRouterProvider({ model: MODEL, apiKey: KEY, fetch: or.fetch });
 
-    await expect(p.generateObject(args)).rejects.toThrow('Erro do provedor 502: Provider returned error');
+    const err = await p.generateObject(args).then(
+      () => expect.unreachable(),
+      (e: unknown) => e as Error,
+    );
+    expect(err).toMatchObject({ name: 'AiError', status: 502 });
+    expect(err.message).toContain('Erro do provedor 502');
+    expect(err.message).not.toContain('Provider returned error');
   });
 
   it('recusa AI_BASE_URL em http:// fora de loopback', () => {
@@ -235,8 +241,8 @@ describe('AI_PROVIDER=openrouter no planejador', () => {
     expect(or.calls.some((c) => c.url.endsWith('/chat/completions'))).toBe(false);
   });
 
-  it('cai no modo regras e registra a mensagem do erro devolvido com HTTP 200', async () => {
-    const or = fakeOpenRouter({ catalog: () => catalog([['structured_outputs']]), content: '', chat: errorOnly(429, 'Rate limit exceeded upstream') });
+  it('cai no modo regras e registra o código do erro devolvido com HTTP 200, sem o texto do provedor', async () => {
+    const or = fakeOpenRouter({ catalog: () => catalog([['structured_outputs']]), content: '', chat: errorOnly(429, `Rate limit exceeded upstream for ${KEY}`) });
     const { parseIntent } = await plannerWith(or);
     const log = vi.fn();
 
@@ -245,7 +251,8 @@ describe('AI_PROVIDER=openrouter no planejador', () => {
     expect(res.intent.avoidTolls).toBe(true);
     expect(log).toHaveBeenCalledTimes(1);
     const msg = log.mock.calls[0]![0] as string;
-    expect(msg).toContain('Erro do provedor 429: Rate limit exceeded upstream');
+    expect(msg).toContain('Erro do provedor 429');
+    expect(msg).not.toContain('Rate limit exceeded');
     // Nem a chave nem o prompt (nem o `metadata`, que pode trazer trecho dele) vão para o log.
     expect(msg).not.toContain(KEY);
     expect(msg).not.toContain('Ibirapuera');
