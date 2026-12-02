@@ -91,15 +91,19 @@ const featureKey = (f: PhotonFeature) => {
   return norm([p.name, p.street, p.housenumber, p.city].filter(Boolean).join(' '));
 };
 
-/** Região primeiro, depois o resto; sem repetir o mesmo lugar (o OSM costuma ter o nó e o contorno do prédio). */
+/** Distância, em metros, abaixo da qual dois resultados com o mesmo nome e endereço são o mesmo lugar. */
+const SAME_PLACE_M = 300;
+
+/**
+ * Região primeiro, depois o resto, sem repetir o mesmo lugar: o OSM costuma ter o nó e o contorno do prédio.
+ * Mesmo nome longe dali (dois postos Shell na cidade) continua como dois resultados.
+ */
 function merge(regional: PhotonFeature[], wide: PhotonFeature[], limit: number): PhotonFeature[] {
-  const seen = new Set<string>();
   const out: PhotonFeature[] = [];
   for (const f of [...regional.slice(0, REGION_FIRST), ...wide, ...regional.slice(REGION_FIRST)]) {
     const k = featureKey(f);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(f);
+    const dup = out.some((o) => featureKey(o) === k && haversine(o.geometry.coordinates, f.geometry.coordinates) < SAME_PLACE_M);
+    if (!dup) out.push(f);
   }
   return out.slice(0, limit);
 }

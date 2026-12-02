@@ -64,8 +64,22 @@ describe('geocode', () => {
   });
 
   it('não repete o mesmo lugar vindo das duas buscas', async () => {
-    photon(() => ({ features: [local, local] }));
+    const outline = feature(-48.281, -18.921, { name: 'Rodoviária de Uberlândia', city: 'Uberlândia' });
+    photon(() => ({ features: [local, outline] }));
     expect(await geocode('rodoviaria f', UDI)).toHaveLength(1);
+  });
+
+  it('mantém lugares com o mesmo nome em pontos diferentes da cidade', async () => {
+    const shell = (lon: number) => feature(lon, -18.92, { name: 'Shell', city: 'Uberlândia' });
+    photon(() => ({ features: [shell(-48.28), shell(-48.24)] }));
+    expect(await geocode('shell g', UDI)).toHaveLength(2);
+  });
+
+  it('com limite 10, resultados da busca ampla sobram depois de 5 da região', async () => {
+    const regional = [0, 1, 2, 3, 4, 5].map((i) => feature(-48.28 + i * 0.01, -18.92, { name: `Local ${i}`, city: 'Uberlândia' }));
+    photon((p) => ({ features: p.has('bbox') ? regional : [poa] }));
+    const r = await geocode('rodoviaria h', UDI, undefined, 10);
+    expect(r.map((x) => x.name)).toEqual(['Local 0', 'Local 1', 'Local 2', 'Local 3', 'Local 4', 'Rodoviária', 'Local 5']);
   });
 
   it('endereço com o número achado mostra o endereço como nome', async () => {

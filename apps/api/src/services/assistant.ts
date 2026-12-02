@@ -69,7 +69,12 @@ export async function assistant(
     destination = { lat: place.lat, lon: place.lon };
     destinationName = place.name ?? PLACE_KIND_LABEL[place.kind];
   } else if (intent.destinationQuery) {
-    const hit = bestMatch(intent.destinationQuery, await geocode(intent.destinationQuery, origin, undefined, 5), origin);
+    const hit = bestMatch(
+      intent.destinationQuery,
+      // 10 deixa até 5 resultados da busca ampla depois dos 5 da região, para um destino distante ainda concorrer.
+      await geocode(intent.destinationQuery, origin, undefined, 10),
+      origin,
+    );
     if (!hit) return fail(`Não encontrei "${intent.destinationQuery}".`);
     destination = { lat: hit.lat, lon: hit.lon };
     destinationName = hit.name;
