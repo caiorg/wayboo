@@ -156,13 +156,19 @@ export function rerouteTrip(userId: string, tripId: string, planId: string, rout
   if (trip.status !== 'active') throw new HttpError(409, 'Viagem já encerrada');
   const plan = getPlan(userId, planId);
   if (!plan?.routes[routeIndex]) throw new HttpError(404, 'Plano não encontrado');
-  const r = db.prepare('SELECT COALESCE(MAX(seq), -1) + 1 AS next FROM trip_legs WHERE trip_id = ?').get(tripId) as Row;
-  const seq = Number(r.next);
+  const prev = db.prepare('SELECT seq, device_started_at FROM trip_legs WHERE trip_id = ? ORDER BY seq DESC LIMIT 1').get(tripId) as Row | undefined;
+  const seq = prev ? Number(prev.seq) + 1 : 0;
+  const now = Date.now();
+  // Um relógio só por viagem: iniciada sem o `t` (app antigo), segue no do servidor; iniciada com ele e recalculada
+  // sem (app voltou de versão), estima pela defasagem. A etapa nova nunca começa antes da atual, senão as duas
+  // analisariam as mesmas amostras (relógio do aparelho ajustado no meio da viagem).
+  const offset = clockOffset(tripId);
+  const deviceStart = offset === undefined ? null : Math.max(deviceT ?? now + offset, Number(prev?.device_started_at ?? -Infinity));
   db.prepare('INSERT INTO trip_legs (trip_id, seq, started_at, device_started_at, plan_id, route_index) VALUES (?, ?, ?, ?, ?, ?)').run(
     tripId,
     seq,
-    Date.now(),
-    deviceT ?? null,
+    now,
+    deviceStart,
     planId,
     routeIndex,
   );

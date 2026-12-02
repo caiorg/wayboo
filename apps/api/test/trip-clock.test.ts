@@ -111,6 +111,40 @@ describe('etapas da viagem e relógio do aparelho', () => {
     expect(legacy.live.some((r) => segsB.has(r.seg))).toBe(true);
   });
 
+  describe('o início gravado da etapa nova', () => {
+    const legStarts = (tripId: string) =>
+      (db.prepare('SELECT device_started_at FROM trip_legs WHERE trip_id = ? ORDER BY seq').all(tripId) as { device_started_at: number | null }[]).map(
+        (l) => l.device_started_at,
+      );
+    async function started(t?: number) {
+      const user = await register();
+      const p = await planOn(user, A);
+      const { body: trip } = await call<{ tripId: string }>(user, 'POST', '/trips', { planId: p.planId, routeIndex: 0, timeZone: TZ, ...(t ? { t } : {}) });
+      const reroute = (extra: object) => call(user, 'POST', `/trips/${trip.tripId}/reroute`, { planId: p.planId, routeIndex: 0, ...extra });
+      return { trip, reroute };
+    }
+
+    it('não volta antes da etapa atual quando o relógio do aparelho recua', async () => {
+      const t0 = Date.now() + 10 * MIN;
+      const { trip, reroute } = await started(t0);
+      expect((await reroute({ t: t0 - 5 * MIN })).status).toBe(200);
+      expect(legStarts(trip.tripId)).toEqual([t0, t0]);
+    });
+
+    it('viagem iniciada sem o t fica no relógio do servidor mesmo se o reroute mandar o t', async () => {
+      const { trip, reroute } = await started();
+      await reroute({ t: Date.now() + 10 * MIN });
+      expect(legStarts(trip.tripId)).toEqual([null, null]);
+    });
+
+    it('viagem iniciada com o t estima o início pela defasagem quando o reroute não manda', async () => {
+      const { trip, reroute } = await started(Date.now() - 10 * MIN);
+      vi.setSystemTime(Date.now() + 3 * MIN);
+      await reroute({});
+      expect(legStarts(trip.tripId)).toEqual([Date.now() - 13 * MIN, Date.now() - 10 * MIN]);
+    });
+  });
+
   it('um lote que chega atrasado entra no ao vivo com o instante em que o trecho terminou', async () => {
     for (const skew of [-10 * MIN, 0, 10 * MIN]) {
       vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
