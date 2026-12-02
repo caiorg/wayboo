@@ -38,10 +38,14 @@ export function groupAlerts(alerts: RoadAlert[], radiusM = SAME_SPOT_M): AlertGr
   return groups;
 }
 
-/** Ids do grupo que contém o alerta `id`, do jeito que o mapa agrupa. Vazio se o alerta não está na lista. */
+/** Grupo que contém o alerta `id`, do jeito que o mapa agrupa. `undefined` se o alerta não está na lista. */
+export function groupOf(alerts: RoadAlert[], id: string): AlertGroup | undefined {
+  return groupAlerts(alerts).find((x) => x.alerts.some((a) => a.id === id));
+}
+
+/** Ids do grupo que contém o alerta `id`. Vazio se o alerta não está na lista. */
 export function groupIdsOf(alerts: RoadAlert[], id: string): string[] {
-  const g = groupAlerts(alerts).find((x) => x.alerts.some((a) => a.id === id));
-  return g ? g.alerts.map((a) => a.id) : [];
+  return groupOf(alerts, id)?.alerts.map((a) => a.id) ?? [];
 }
 
 /** Os alertas de `ids` que ainda estão na lista, do mais grave para o menos grave. */

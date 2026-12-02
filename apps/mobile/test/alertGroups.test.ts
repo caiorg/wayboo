@@ -8,6 +8,7 @@ import {
   groupAlerts,
   upsertAlerts,
   groupIdsOf,
+  groupOf,
   mergeAlerts,
   nearbyAlertIds,
   SAME_SPOT_M,
@@ -83,6 +84,14 @@ describe('groupIdsOf e alertsByIds', () => {
 
   it('id que não está no mapa devolve vazio', () => {
     expect(groupIdsOf([alert('police', -23.55, -46.63)], 'x')).toEqual([]);
+  });
+
+  it('groupOf devolve a posição do marcador, a do alerta mais grave', () => {
+    const police = alert('police', -23.55, -46.63);
+    const accident = alert('accident', -23.55 + 5 * M, -46.63);
+    const g = groupOf([police, accident], police.id);
+    expect(g && [g.lat, g.lon]).toEqual([accident.lat, accident.lon]);
+    expect(groupOf([police], 'x')).toBeUndefined();
   });
 
   it('alertsByIds ignora ids que saíram do mapa', () => {
