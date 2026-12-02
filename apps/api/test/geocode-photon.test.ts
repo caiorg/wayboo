@@ -1,0 +1,130 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bestMatch, geocode, splitAddress, type GeocodeResult } from '../src/providers/geo-services';
+
+type Props = { name?: string; street?: string; housenumber?: string; city?: string; osm_key?: string; osm_value?: string };
+const feature = (lon: number, lat: number, properties: Props) => ({ geometry: { coordinates: [lon, lat] }, properties });
+
+const UDI = { lat: -18.9186, lon: -48.2772 };
+const local = feature(-48.28, -18.92, { name: 'Rodoviária de Uberlândia', city: 'Uberlândia' });
+const far = feature(-47.5, -18.75, { name: 'Rodoviária', city: 'Monte Carmelo' });
+const poa = feature(-51.2, -30.0, { name: 'Rodoviária', city: 'Porto Alegre' });
+
+/** Responde ao Photon conforme a URL: `regional` quando a busca tem `bbox`, `wide` sem ele. */
+function photon(handler: (p: URLSearchParams) => { features: unknown[] } | Error) {
+  const fn = vi.fn(async (input: string | URL | Request) => {
+    const params = new URL(String(input)).searchParams;
+    const body = handler(params);
+    if (body instanceof Error) return new Response('falhou', { status: 503 });
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+const urls = (fn: ReturnType<typeof photon>) => fn.mock.calls.map((c) => new URL(String(c[0])).searchParams);
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('geocode', () => {
+  it('com ponto, busca a região e a área ampla em paralelo e põe a região primeiro', async () => {
+    const fn = photon((p) => ({ features: p.has('bbox') ? [local, far] : [poa, local] }));
+    const r = await geocode('rodoviaria a', UDI);
+    expect(r.map((x) => x.label)).toEqual(['Uberlândia', 'Monte Carmelo', 'Porto Alegre']);
+    const [regional, wide] = urls(fn);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(regional!.get('bbox')).toBe('-49.28,-19.92,-47.28,-17.92');
+    expect(wide!.has('bbox')).toBe(false);
+    // Peso maior para a distância e ponto arredondado a ~1 km nas duas.
+    for (const p of [regional!, wide!]) {
+      expect([p.get('lat'), p.get('lon'), p.get('zoom'), p.get('location_bias_scale')]).toEqual(['-18.92', '-48.28', '14', '0.1']);
+    }
+  });
+
+  it('o GPS oscilando dentro de ~1 km reaproveita o cache', async () => {
+    const fn = photon(() => ({ features: [local] }));
+    await geocode('rodoviaria b', UDI);
+    await geocode('rodoviaria b', { lat: UDI.lat + 0.001, lon: UDI.lon - 0.001 });
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('se uma das buscas falha, usa a outra', async () => {
+    photon((p) => (p.has('bbox') ? new Error() : { features: [poa] }));
+    expect((await geocode('rodoviaria c', UDI)).map((x) => x.label)).toEqual(['Porto Alegre']);
+  });
+
+  it('se as duas falham, repassa o erro', async () => {
+    photon(() => new Error());
+    await expect(geocode('rodoviaria d', UDI)).rejects.toThrow(/503/);
+  });
+
+  it('sem ponto faz uma chamada só, sem peso de distância', async () => {
+    const fn = photon(() => ({ features: [poa] }));
+    await geocode('rodoviaria e');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(urls(fn)[0]!.has('lat')).toBe(false);
+  });
+
+  it('não repete o mesmo lugar vindo das duas buscas', async () => {
+    photon(() => ({ features: [local, local] }));
+    expect(await geocode('rodoviaria f', UDI)).toHaveLength(1);
+  });
+
+  it('endereço com o número achado mostra o endereço como nome', async () => {
+    const ufu = feature(-48.26, -18.92, { name: '3D', street: 'Avenida João Naves de Ávila', housenumber: '2121', city: 'Uberlândia' });
+    photon(() => ({ features: [ufu] }));
+    const [r] = await geocode('Avenida João Naves de Ávila, 2121', UDI);
+    expect(r).toMatchObject({ name: 'Avenida João Naves de Ávila, 2121', label: '3D · Uberlândia' });
+  });
+
+  it('endereço sem o número nem a rua no OSM busca só a rua e avisa que o número é aproximado', async () => {
+    const street = feature(-48.28, -18.92, { name: 'Rua Machado de Assis', city: 'Uberlândia', osm_key: 'highway' });
+    const fn = photon((p) => ({ features: p.get('q') === 'Rua Machado de Assis' ? [street] : [poa] }));
+    const r = await geocode('Rua Machado de Assis, 300', UDI);
+    expect(r[0]).toMatchObject({ name: 'Rua Machado de Assis', label: 'nº 300 aproximado · Uberlândia' });
+    expect(fn).toHaveBeenCalledTimes(4);
+  });
+
+  it('não refaz a busca quando a rua já veio, mesmo sem o número', async () => {
+    const street = feature(-48.28, -18.92, { name: 'Rua 7 de Setembro', city: 'Uberlândia', osm_key: 'highway' });
+    const fn = photon(() => ({ features: [street] }));
+    await geocode('Rua 7 de Setembro 120', UDI);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('splitAddress', () => {
+  it.each([
+    ['Rua Augusta, 1500', { street: 'Rua Augusta', housenumber: '1500' }],
+    ['Rua Augusta nº 1500', { street: 'Rua Augusta', housenumber: '1500' }],
+    ['Rua 7 de Setembro 120', { street: 'Rua 7 de Setembro', housenumber: '120' }],
+    ['Rua Halfeld 500 Juiz de Fora', { street: 'Rua Halfeld Juiz de Fora', housenumber: '500' }],
+    ['Shopping Iguatemi', null],
+    ['123', null],
+  ])('%s', (q, expected) => expect(splitAddress(q)).toEqual(expected));
+});
+
+describe('bestMatch', () => {
+  const r = (name: string, label: string, lat: number, lon: number): GeocodeResult => ({ name, label, lat, lon, category: null });
+  const localStreet = r('Rua Machado de Assis', 'Uberlândia', -18.92, -48.28);
+  const sp = r('Rua Machado de Assis, 300', 'São Paulo', -23.55, -46.63);
+  const exact = r('Rua Machado de Assis, 300', 'Uberlândia', -18.91, -48.27);
+  const plaque = r('Placa Poema Machado de Assis', 'Uberlândia', -18.92, -48.28);
+
+  it('prefere o número exato na região', () => {
+    expect(bestMatch('Rua Machado de Assis 300', [plaque, localStreet, exact, sp], UDI)).toBe(exact);
+  });
+
+  it('prefere a rua local sem número ao número exato em outra cidade', () => {
+    expect(bestMatch('Rua Machado de Assis 300', [plaque, sp, localStreet], UDI)).toBe(localStreet);
+  });
+
+  it('pula resultado que não tem todas as palavras da busca', () => {
+    const other = r('Hospital Santa Genoveva', 'Uberlândia', -18.92, -48.28);
+    const hit = r('Hospital e Maternidade Santa Clara', 'Uberlândia', -18.92, -48.28);
+    expect(bestMatch('Hospital Santa Clara', [other, hit], UDI)).toBe(hit);
+  });
+
+  it('sem nenhum resultado com as palavras, fica com o primeiro', () => {
+    expect(bestMatch('Rodoviária', [localStreet, sp], UDI)).toBe(localStreet);
+    expect(bestMatch('Rodoviária', [], UDI)).toBeUndefined();
+  });
+});

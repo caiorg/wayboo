@@ -33,6 +33,10 @@ export function SearchPanel({
 
   useEffect(() => () => clearTimeout(blurTimer.current), []);
 
+  // Duas casas (~1 km), como o servidor usa: cada leitura do GPS não reinicia a espera nem refaz a busca.
+  const nearLat = near ? Math.round(near.lat * 100) / 100 : null;
+  const nearLon = near ? Math.round(near.lon * 100) / 100 : null;
+
   useEffect(() => {
     const text = q.trim();
     if (text.length < 3 || NATURAL.test(text)) {
@@ -43,7 +47,7 @@ export function SearchPanel({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const r = await api.geocode(text, near ?? undefined);
+        const r = await api.geocode(text, nearLat !== null && nearLon !== null ? { lat: nearLat, lon: nearLon } : undefined);
         if (id === seq.current) setResults(r.results);
       } catch {
         if (id === seq.current) setResults([]);
@@ -52,7 +56,7 @@ export function SearchPanel({
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [q, near]);
+  }, [q, nearLat, nearLon]);
 
   const ask = () => {
     const text = q.trim();

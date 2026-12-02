@@ -1,4 +1,4 @@
-import { geohash, type StopCategory, type WeatherNow } from '@wayboo/core';
+import { geohash, haversine, type StopCategory, type WeatherNow } from '@wayboo/core';
 import { config } from '../config';
 import { fetchJson, ttlCache } from './http';
 
@@ -27,13 +27,19 @@ interface PhotonFeature {
   };
 }
 
-const geocodeCache = ttlCache<GeocodeResult[]>(10 * 60_000);
+const geocodeCache = ttlCache<PhotonFeature[]>(10 * 60_000);
 
-function toResult(f: PhotonFeature): GeocodeResult {
+/** Endereço de rua ou do prédio, ou o nome do lugar, com cidade e estado. */
+function toResult(f: PhotonFeature, housenumber?: string): GeocodeResult {
   const p = f.properties;
   const street = [p.street, p.housenumber].filter(Boolean).join(', ');
-  const name = p.name || street || p.city || 'Local';
-  const label = [p.name && street ? street : null, p.district, p.city, p.state].filter(Boolean).join(' · ');
+  const place = [p.district, p.city, p.state];
+  // Busca por endereço com o número achado: o endereço vira o nome e o prédio vai para a legenda.
+  const exact = housenumber !== undefined && p.street && p.housenumber === housenumber;
+  const name = exact ? street : p.name || street || p.city || 'Local';
+  const label = exact
+    ? [p.name !== street ? p.name : null, ...place].filter(Boolean).join(' · ')
+    : [p.name && street ? street : null, ...place].filter(Boolean).join(' · ');
   return {
     name,
     label,
@@ -45,6 +51,81 @@ function toResult(f: PhotonFeature): GeocodeResult {
 
 export type BBox = [minLon: number, minLat: number, maxLon: number, maxLat: number];
 
+/**
+ * Peso da distância no Photon. O padrão (`zoom` 16, `location_bias_scale` 0.2) deixa o texto dominar:
+ * "Hospital Santa Clara" perto de Uberlândia trazia Porto Alegre e São Paulo antes do hospital local.
+ */
+const BIAS = { zoom: '14', location_bias_scale: '0.1' };
+/** Meia largura, em graus (~110 km), da região onde a busca procura primeiro. */
+const REGION_DEG = 1;
+/** Quantos resultados da região vêm antes dos de fora dela. */
+const REGION_FIRST = 5;
+
+async function photon(params: Record<string, string>): Promise<PhotonFeature[]> {
+  const key = new URLSearchParams(params).toString();
+  const hit = geocodeCache.get(key);
+  if (hit) return hit;
+  const res = await fetchJson<{ features: PhotonFeature[] }>(`${config.photonUrl}/api/?${key}`);
+  geocodeCache.set(key, res.features);
+  return res.features;
+}
+
+const norm = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/** "Rua Augusta, 1500" → rua "Rua Augusta" e número "1500". Usa o último número depois de alguma letra. */
+export function splitAddress(q: string): { street: string; housenumber: string } | null {
+  const m = /^(.*?\p{L}.*?)[\s,]+(?:n[º°o.]?\s*)?(\d{1,5})\b(\D*)$/iu.exec(q.trim());
+  if (!m) return null;
+  const street = `${m[1]} ${m[3]}`.replace(/[\s,]+/g, ' ').trim();
+  return street ? { street, housenumber: m[2]! } : null;
+}
+
+const featureKey = (f: PhotonFeature) => {
+  const p = f.properties;
+  return norm([p.name, p.street, p.housenumber, p.city].filter(Boolean).join(' '));
+};
+
+/** Região primeiro, depois o resto; sem repetir o mesmo lugar (o OSM costuma ter o nó e o contorno do prédio). */
+function merge(regional: PhotonFeature[], wide: PhotonFeature[], limit: number): PhotonFeature[] {
+  const seen = new Set<string>();
+  const out: PhotonFeature[] = [];
+  for (const f of [...regional.slice(0, REGION_FIRST), ...wide, ...regional.slice(REGION_FIRST)]) {
+    const k = featureKey(f);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(f);
+  }
+  return out.slice(0, limit);
+}
+
+/** Algum resultado tem a rua citada na busca. Compara com a busca inteira porque o número pode ser parte do nome ("Rua 7 de Setembro"). */
+const hasStreet = (fs: PhotonFeature[], q: string) => {
+  const text = ` ${norm(q)} `;
+  return fs.some((f) => [f.properties.street, f.properties.name].some((v) => v && norm(v).length > 4 && text.includes(` ${norm(v)} `)));
+};
+
+async function search(q: string, limit: number, near?: { lat: number; lon: number }, osmTag?: string, bbox?: BBox) {
+  const base: Record<string, string> = { q, limit: String(limit), lang: 'default' };
+  if (osmTag) base.osm_tag = osmTag;
+  // Duas casas (~1 km) bastam para o peso da distância e deixam o cache valer enquanto o GPS oscila.
+  const biased = near ? { ...base, lat: near.lat.toFixed(2), lon: near.lon.toFixed(2), ...BIAS } : base;
+  if (bbox) return photon({ ...biased, bbox: bbox.map((v) => v.toFixed(4)).join(',') });
+  if (!near) return photon(base);
+  // Região e busca ampla em paralelo: a regional garante o que é perto, a ampla acha destinos distantes.
+  const lat = Number(biased.lat);
+  const lon = Number(biased.lon);
+  const region = [lon - REGION_DEG, lat - REGION_DEG, lon + REGION_DEG, lat + REGION_DEG].map((v) => v.toFixed(2)).join(',');
+  const [regional, wide] = await Promise.allSettled([photon({ ...biased, bbox: region }), photon(biased)]);
+  if (regional.status === 'rejected' && wide.status === 'rejected') throw regional.reason;
+  return merge(regional.status === 'fulfilled' ? regional.value : [], wide.status === 'fulfilled' ? wide.value : [], limit);
+}
+
 export async function geocode(
   q: string,
   near?: { lat: number; lon: number },
@@ -52,20 +133,44 @@ export async function geocode(
   limit = 8,
   bbox?: BBox,
 ): Promise<GeocodeResult[]> {
-  const params = new URLSearchParams({ q, limit: String(limit), lang: 'default' });
-  if (bbox) params.set('bbox', bbox.map((v) => v.toFixed(4)).join(','));
-  if (near) {
-    params.set('lat', near.lat.toFixed(5));
-    params.set('lon', near.lon.toFixed(5));
+  const features = await search(q, limit, near, osmTag, bbox);
+  const address = splitAddress(q);
+  // OSM no Brasil tem poucos números de porta. Sem o número nem a rua, busca só a rua.
+  if (address && !features.some((f) => f.properties.housenumber === address.housenumber) && !hasStreet(features, q)) {
+    const street = await search(address.street, limit, near, osmTag, bbox).catch(() => []);
+    if (street.length) {
+      return street.map((f) => {
+        const r = toResult(f);
+        return { ...r, label: [`nº ${address.housenumber} aproximado`, r.label].filter(Boolean).join(' · ') };
+      });
+    }
   }
-  if (osmTag) params.set('osm_tag', osmTag);
-  const key = params.toString();
-  const hit = geocodeCache.get(key);
-  if (hit) return hit;
-  const res = await fetchJson<{ features: PhotonFeature[] }>(`${config.photonUrl}/api/?${key}`);
-  const out = res.features.map(toResult);
-  geocodeCache.set(key, out);
-  return out;
+  return features.map((f) => toResult(f, address?.housenumber));
+}
+
+/** Raio, em metros, em que o copiloto prefere um resultado parcial a um exato mais longe. */
+const NEAR_M = 100_000;
+
+/**
+ * Melhor destino para o copiloto. Na região primeiro, prefere o endereço com o número pedido e depois
+ * o nome com todas as palavras da busca; só então tenta os de fora. "Rua Machado de Assis 300" em
+ * Uberlândia fica na rua local sem número, não no número exato em São Paulo.
+ */
+export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: number; lon: number }): GeocodeResult | undefined {
+  const address = splitAddress(q);
+  const words = norm(address?.street ?? q).split(' ').filter((w) => w.length > 2);
+  const hasWords = (r: GeocodeResult) => {
+    const text = norm(`${r.name} ${r.label}`);
+    return words.every((w) => text.includes(w));
+  };
+  const hasNumber = (r: GeocodeResult) => !!address && norm(r.name).split(' ').includes(address.housenumber);
+  const isNear = (r: GeocodeResult) => haversine([origin.lon, origin.lat], [r.lon, r.lat]) <= NEAR_M;
+  const groups = [results.filter(isNear), results.filter((r) => !isNear(r))];
+  for (const g of groups) {
+    const hit = g.find((r) => hasWords(r) && hasNumber(r)) ?? g.find(hasWords);
+    if (hit) return hit;
+  }
+  return results[0];
 }
 
 export async function reverseGeocode(lat: number, lon: number): Promise<GeocodeResult | null> {
