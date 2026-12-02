@@ -4,6 +4,8 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Cabeçalhos da resposta de erro, como o `retry-after` de um 429. */
+    public headers: Record<string, string> = {},
   ) {
     super(message);
   }

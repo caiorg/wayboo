@@ -137,7 +137,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   };
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof ZodError) return reply.status(400).send({ error: 'Requisição inválida', issues: err.issues });
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof HttpError) return reply.status(err.status).headers(err.headers).send({ error: err.message });
     // 4xx do próprio Fastify (JSON malformado, corpo acima de `bodyLimit`, content-type sem parser) é erro do cliente.
     const status = (err as { statusCode?: number }).statusCode;
     if (status && status >= 400 && status < 500) {
@@ -166,7 +166,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
     const byok = byokOf(req.headers);
     if (!byok) return undefined;
     const waitS = byokPerUser(userId) ?? byokPerIp(ipKey(clientIp(req)));
-    if (waitS) throw new HttpError(429, `Muitas chamadas com a chave de IA própria. Tente de novo em ${waitS} s.`);
+    if (waitS) throw new HttpError(429, `Muitas chamadas com a chave de IA própria. Tente de novo em ${waitS} s.`, { 'retry-after': String(waitS) });
     return byokProvider(byok);
   };
 
