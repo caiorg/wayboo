@@ -187,6 +187,7 @@ export function NavBottomBar({
   nav,
   muted,
   onReport,
+  onNearbyAlerts,
   onMute,
   onStop,
   onLayout,
@@ -194,6 +195,8 @@ export function NavBottomBar({
   nav: NavState | null;
   muted: boolean;
   onReport: () => void;
+  /** Abre a folha dos alertas mais perto. Sem alertas no mapa, o botão some. */
+  onNearbyAlerts?: () => void;
   onMute: () => void;
   onStop: () => void;
   onLayout?: (e: LayoutChangeEvent) => void;
@@ -222,6 +225,7 @@ export function NavBottomBar({
           ) : null}
         </View>
         <IconButton icon={muted ? 'volume-off' : 'volume-high'} label={muted ? 'Ativar voz' : 'Silenciar voz'} onPress={onMute} />
+        {onNearbyAlerts ? <IconButton icon="map-marker-alert-outline" label="Alertas por perto" onPress={onNearbyAlerts} /> : null}
         <IconButton icon="alert-plus" label="Reportar" onPress={onReport} color={t.warning} />
       </Card>
     </View>
