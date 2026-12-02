@@ -29,6 +29,19 @@ export class AiError extends Error {
 
 type Fetch = typeof globalThis.fetch;
 
+/** Código HTTP do erro do SDK ou de `AiError`. */
+export const statusOf = (e: unknown) => {
+  const s = (e as { status?: unknown } | null)?.status;
+  return typeof s === 'number' ? s : undefined;
+};
+
+/** Só a classe do erro e o status HTTP: a OpenAI ecoa parte da chave na mensagem do 401, e a Anthropic manda o corpo inteiro. */
+export function errorKind(e: unknown): string {
+  const status = statusOf(e);
+  const kind = e instanceof Error ? e.name : typeof e;
+  return status === undefined ? kind : `${kind} HTTP ${status}`;
+}
+
 /**
  * Memoiza `load`. Se falhar, a próxima chamada tenta de novo.
  * Os SDKs só são importados na primeira chamada: sem IA configurada, o servidor e os testes não pagam o import.
@@ -96,14 +109,15 @@ const ErrorEnvelope = z.object({ error: BodyError.optional(), choices: z.array(z
 
 /**
  * O OpenRouter pode responder HTTP 200 com o erro no corpo: `error` no topo (sem `choices`) ou `choices[0].error`
- * (https://openrouter.ai/docs/api-reference/errors). Só código e mensagem: `metadata` pode trazer trecho do prompt.
+ * (https://openrouter.ai/docs/api-reference/errors). Só o código: a mensagem pode ecoar a chave, e `metadata`, trecho do prompt.
  */
 function bodyError(res: unknown): AiError | null {
   const parsed = ErrorEnvelope.safeParse(res);
   const err = parsed.success ? (parsed.data.error ?? parsed.data.choices?.[0]?.error) : undefined;
   if (!err) return null;
   const status = typeof err.code === 'number' && Number.isInteger(err.code) ? err.code : undefined;
-  return new AiError(`Erro do provedor${err.code == null ? '' : ` ${err.code}`}: ${err.message.slice(0, 300)}`, status);
+  // `code` em string fica fora pelo mesmo motivo da mensagem: só o código HTTP inteiro vai junto.
+  return new AiError(`Erro do provedor${status === undefined ? '' : ` ${status}`} no corpo da resposta`, status);
 }
 
 /** OpenAI e qualquer servidor compatível (Ollama, vLLM, LM Studio, OpenRouter) via `baseURL`. */
@@ -146,7 +160,8 @@ export function openAiCompatibleProvider(o: OpenAiCompatibleOptions): LlmProvide
       const err = bodyError(res);
       if (err) throw err;
       const msg = parseChatCompletion(res, body).choices[0]?.message;
-      if (msg?.refusal) throw new AiError(`O modelo recusou: ${msg.refusal}`);
+      // O texto da recusa fica fora: o modelo pode citar o pedido, que tem endereços.
+      if (msg?.refusal) throw new AiError('O modelo recusou a solicitação');
       if (msg?.parsed == null) throw new AiError('Resposta sem JSON válido');
       return msg.parsed as z.infer<typeof schema>;
     },
@@ -249,7 +264,8 @@ export async function tryLlm<T>(fn: (p: LlmProvider) => Promise<T>, log: (msg: s
       log(`IA do usuário indisponível (${provider.name}/${provider.model}): ${provider.userKey.summary(e)}`);
       return null;
     }
-    log(`IA indisponível (${provider.name}/${provider.model}): ${e instanceof Error ? e.message : String(e)}`);
+    // A mensagem de `AiError` é nossa e não leva texto do provedor; a do SDK leva, e pode ecoar a chave do servidor.
+    log(`IA indisponível (${provider.name}/${provider.model}): ${e instanceof AiError ? e.message : errorKind(e)}`);
     return null;
   }
 }
