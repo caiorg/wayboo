@@ -127,8 +127,19 @@ describe('etapas da viagem e relógio do aparelho', () => {
     it('não volta antes da etapa atual quando o relógio do aparelho recua', async () => {
       const t0 = Date.now() + 10 * MIN;
       const { trip, reroute } = await started(t0);
-      expect((await reroute({ t: t0 - 5 * MIN })).status).toBe(200);
-      expect(legStarts(trip.tripId)).toEqual([t0, t0]);
+      vi.setSystemTime(Date.now() + 2 * MIN);
+      await reroute({ t: t0 + 2 * MIN });
+      expect((await reroute({ t: t0 + MIN })).status).toBe(200);
+      expect(legStarts(trip.tripId)).toEqual([t0, t0 + 2 * MIN, t0 + 2 * MIN]);
+    });
+
+    it('um t de início adiantado em relação às amostras não empurra o início do recálculo', async () => {
+      const t0 = Date.now();
+      // O início chega 3 min à frente do relógio das amostras; o recálculo, no relógio delas.
+      const { trip, reroute } = await started(t0 + 3 * MIN);
+      vi.setSystemTime(t0 + MIN);
+      await reroute({ t: t0 + MIN });
+      expect(legStarts(trip.tripId)).toEqual([t0 + 3 * MIN, t0 + MIN]);
     });
 
     it('viagem iniciada sem o t fica no relógio do servidor mesmo se o reroute mandar o t', async () => {

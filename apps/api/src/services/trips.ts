@@ -56,12 +56,16 @@ function ownTrip(userId: string, tripId: string): Row {
  */
 const legStart = (leg: Row, offset: number | undefined) => Number(leg.device_started_at ?? Number(leg.started_at) + (offset ?? 0));
 
-/** Etapas da viagem em ordem e o início de cada uma, que nunca volta antes do da anterior: janelas não se invertem. */
+/**
+ * Etapas da viagem em ordem e o início de cada uma, que nunca volta antes do da anterior: janelas não se invertem.
+ * A primeira não tem limite inferior: o app só coleta amostras depois do início, e um `t` de início adiantado em
+ * relação às amostras não pode descartá-las nem empurrar o início dos recálculos.
+ */
 function tripLegs(tripId: string): { legs: Row[]; starts: number[]; offset: number | undefined } {
   const legs = db.prepare('SELECT * FROM trip_legs WHERE trip_id = ? ORDER BY seq').all(tripId) as Row[];
   const offset = clockOffset(tripId);
   let prev = -Infinity;
-  return { legs, starts: legs.map((l) => (prev = Math.max(prev, legStart(l, offset)))), offset };
+  return { legs, starts: legs.map((l, i) => (prev = i === 0 ? -Infinity : Math.max(prev, legStart(l, offset)))), offset };
 }
 
 /** Folga do início de uma etapa além da hora estimada do aparelho: um `t` absurdo não esvazia a etapa nem trava as seguintes. */
