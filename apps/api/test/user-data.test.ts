@@ -62,6 +62,20 @@ const count = (sql: string, ...args: string[]) => Number((db.prepare(sql).get(..
 const samplesOf = (tripId: string) => count('SELECT COUNT(*) AS n FROM samples WHERE trip_id = ?', tripId);
 const planExists = (planId: string) => count('SELECT COUNT(*) AS n FROM plans WHERE id = ?', planId) === 1;
 
+/**
+ * Recua em `ms` os horários das linhas do próprio teste, em vez de chamar a limpeza com `now` no futuro.
+ * O banco é um só no arquivo: um `now` adiantado apagaria os dados dos outros testes, e um teste que estoura
+ * o prazo continua rodando enquanto o seguinte começa (#82).
+ */
+const age = (table: 'trips' | 'plans' | 'alerts', columns: string[], ids: string[], ms: number) =>
+  db
+    .prepare(`UPDATE ${table} SET ${columns.map((c) => `${c} = ${c} - ?`).join(', ')} WHERE id IN (${ids.map(() => '?').join(', ')})`)
+    .run(...columns.map(() => ms), ...ids);
+const ageTrip = (tripId: string, planId: string, ms: number) => {
+  age('trips', ['started_at', 'finished_at', 'last_sample_at'], [tripId], ms);
+  age('plans', ['created_at'], [planId], ms);
+};
+
 describe('retenção dos rastros GPS', () => {
   it('apaga o rastro e o plano da viagem encerrada depois do prazo e mantém o aprendizado', async () => {
     const user = await register();
@@ -70,11 +84,13 @@ describe('retenção dos rastros GPS', () => {
     expect(samplesOf(tripId)).toBeGreaterThan(0);
     expect(stats).toBeGreaterThan(0);
 
-    purgeExpiredTraces(DAY_MS, Date.now() + DAY_MS - HOUR_MS);
+    ageTrip(tripId, planId, DAY_MS - HOUR_MS);
+    purgeExpiredTraces(DAY_MS);
     expect(samplesOf(tripId)).toBeGreaterThan(0);
     expect(planExists(planId)).toBe(true);
 
-    const purged = purgeExpiredTraces(DAY_MS, Date.now() + DAY_MS + HOUR_MS);
+    ageTrip(tripId, planId, 2 * HOUR_MS);
+    const purged = purgeExpiredTraces(DAY_MS);
     expect(purged.samples).toBeGreaterThan(0);
     expect(samplesOf(tripId)).toBe(0);
     expect(planExists(planId)).toBe(false);
@@ -85,11 +101,13 @@ describe('retenção dos rastros GPS', () => {
   it('viagem em andamento só perde o rastro quando é abandonada', async () => {
     const { tripId, planId } = await api.drive(await register(), false);
 
-    purgeExpiredTraces(0, Date.now() + HOUR_MS);
+    ageTrip(tripId, planId, HOUR_MS);
+    purgeExpiredTraces(0);
     expect(samplesOf(tripId)).toBeGreaterThan(0);
     expect(planExists(planId)).toBe(true);
 
-    purgeExpiredTraces(0, Date.now() + DAY_MS + HOUR_MS);
+    ageTrip(tripId, planId, DAY_MS);
+    purgeExpiredTraces(0);
     expect(samplesOf(tripId)).toBe(0);
   });
 
@@ -127,10 +145,12 @@ describe('retenção dos rastros GPS', () => {
     await call(voter, 'POST', `/alerts/${gone.id}/vote`, { up: false });
     const alertExists = (id: string) => count('SELECT COUNT(*) AS n FROM alerts WHERE id = ?', id) === 1;
 
-    purgeExpiredTraces(DAY_MS, Date.now() + 2 * HOUR_MS);
+    age('alerts', ['created_at', 'expires_at'], [kept.id, gone.id], 2 * HOUR_MS);
+    purgeExpiredTraces(DAY_MS);
     expect(alertExists(gone.id)).toBe(true);
 
-    const purged = purgeExpiredTraces(DAY_MS, Date.now() + DAY_MS + 2 * HOUR_MS);
+    age('alerts', ['created_at', 'expires_at'], [kept.id, gone.id], DAY_MS);
+    const purged = purgeExpiredTraces(DAY_MS);
     expect(purged.alerts).toBeGreaterThan(0);
     expect(alertExists(gone.id)).toBe(false);
     expect(count('SELECT COUNT(*) AS n FROM alert_votes WHERE alert_id = ?', gone.id)).toBe(0);
