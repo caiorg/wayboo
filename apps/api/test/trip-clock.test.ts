@@ -177,6 +177,30 @@ describe('etapas da viagem e relógio do aparelho', () => {
     expect({ learnedSegments: finished.learnedSegments, arrived: finished.arrived, live: liveOf(user.userId) }).toEqual(right);
   });
 
+  it('etapa gravada sem o início do aparelho não começa antes da anterior', async () => {
+    // Etapas A, B e A de novo; o rastro inteiro é em A. `legacy` imita uma versão anterior da API gravando o
+    // segundo recálculo em T+80 s, antes do início do primeiro (T+120 s, no relógio do aparelho).
+    async function run(legacy: boolean) {
+      vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
+      const t0 = Date.now();
+      const user = await register();
+      const pA = await planOn(user, A);
+      const pB = await planOn(user, B);
+      const { body: trip } = await call<{ tripId: string }>(user, 'POST', '/trips', { planId: pA.planId, routeIndex: 0, timeZone: TZ, t: t0 });
+      vi.setSystemTime(t0 + 60_000);
+      await call(user, 'POST', `/trips/${trip.tripId}/reroute`, { planId: pB.planId, routeIndex: 0, t: t0 + 120_000 });
+      vi.setSystemTime(t0 + (legacy ? 80_000 : 120_000));
+      await call(user, 'POST', `/trips/${trip.tripId}/reroute`, { planId: pA.planId, routeIndex: 0, t: t0 + 120_000 });
+      if (legacy) db.prepare('UPDATE trip_legs SET device_started_at = NULL WHERE trip_id = ? AND seq = 2').run(trip.tripId);
+      const samples = driveOn(A, t0 + 1000);
+      vi.setSystemTime(samples.at(-1)!.t + 1000);
+      await call(user, 'POST', `/trips/${trip.tripId}/samples`, { samples });
+      return (await call<{ learnedSegments: number; arrived: boolean }>(user, 'POST', `/trips/${trip.tripId}/finish`)).body;
+    }
+    // Sem a correção, a terceira etapa começaria em T+75 s e analisaria de novo o trecho que a primeira já analisou.
+    expect(await run(true)).toEqual(await run(false));
+  });
+
   it('um lote que chega atrasado entra no ao vivo com o instante em que o trecho terminou', async () => {
     for (const skew of [-10 * MIN, 0, 10 * MIN]) {
       vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
