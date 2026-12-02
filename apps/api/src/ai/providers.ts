@@ -116,7 +116,8 @@ function bodyError(res: unknown): AiError | null {
   const err = parsed.success ? (parsed.data.error ?? parsed.data.choices?.[0]?.error) : undefined;
   if (!err) return null;
   const status = typeof err.code === 'number' && Number.isInteger(err.code) ? err.code : undefined;
-  return new AiError(`Erro do provedor${err.code == null ? '' : ` ${err.code}`} no corpo da resposta`, status);
+  // `code` em string fica fora pelo mesmo motivo da mensagem: só o código HTTP inteiro vai junto.
+  return new AiError(`Erro do provedor${status === undefined ? '' : ` ${status}`} no corpo da resposta`, status);
 }
 
 /** OpenAI e qualquer servidor compatível (Ollama, vLLM, LM Studio, OpenRouter) via `baseURL`. */

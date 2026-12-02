@@ -44,7 +44,7 @@ function fakeOpenRouter(opts: { catalog: () => Response; content: string; chat?:
 }
 
 /** Erro depois do cabeçalho: HTTP 200 só com `error` no topo, sem `choices` (docs de erros do OpenRouter). */
-const errorOnly = (code: number, message: string) => () => json({ id: 'gen-2', error: { code, message, metadata: { flagged_input: 'oi' } } });
+const errorOnly = (code: number | string, message: string) => () => json({ id: 'gen-2', error: { code, message, metadata: { flagged_input: 'oi' } } });
 
 /** Erro no meio da geração: conteúdo parcial e `choices[0].error`, com HTTP 200. */
 const choiceError = (code: number, message: string) => () =>
@@ -149,6 +149,17 @@ describe('openRouterProvider', () => {
     expect(err).toMatchObject({ name: 'AiError', status: 502 });
     expect(err.message).toContain('Erro do provedor 502');
     expect(err.message).not.toContain('Provider returned error');
+  });
+
+  it('erro com HTTP 200 e `code` em string não leva o código à mensagem', async () => {
+    const or = fakeOpenRouter({ catalog: () => catalog([['structured_outputs']]), content: '', chat: errorOnly(`invalid_key_${KEY}`, 'Invalid key') });
+    const p = openRouterProvider({ model: MODEL, apiKey: KEY, fetch: or.fetch });
+
+    const err = await p.generateObject(args).then(
+      () => expect.unreachable(),
+      (e: unknown) => e as Error,
+    );
+    expect(err).toMatchObject({ name: 'AiError', status: undefined, message: 'Erro do provedor no corpo da resposta' });
   });
 
   it('recusa AI_BASE_URL em http:// fora de loopback', () => {
