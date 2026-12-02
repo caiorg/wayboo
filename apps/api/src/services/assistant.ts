@@ -24,7 +24,7 @@ import { parseIntent } from '../ai/planner';
 import type { LlmProvider } from '../ai/providers';
 import { config } from '../config';
 import { db, getPlaces, getPrefs, getRoutineRoutes, getRoutines, saveRoutineRoutes, statsByPrefix } from '../db';
-import { currentWeather, geocode, STOP_QUERY, type BBox } from '../providers/geo-services';
+import { approximateNumber, bestMatch, currentWeather, geocode, STOP_QUERY, type BBox } from '../providers/geo-services';
 import { regionAt, regionalCalendar } from '../holidays';
 import { valhalla } from '../providers/routing';
 import { evaluatePlan, knownPlace, plan } from './planning';
@@ -69,10 +69,17 @@ export async function assistant(
     destination = { lat: place.lat, lon: place.lon };
     destinationName = place.name ?? PLACE_KIND_LABEL[place.kind];
   } else if (intent.destinationQuery) {
-    const [hit] = await geocode(intent.destinationQuery, origin, undefined, 1);
+    const hit = bestMatch(
+      intent.destinationQuery,
+      // 10 deixa até 5 resultados da busca ampla depois dos 5 da região, para um destino distante ainda concorrer.
+      await geocode(intent.destinationQuery, origin, undefined, 10),
+      origin,
+    );
     if (!hit) return fail(`Não encontrei "${intent.destinationQuery}".`);
     destination = { lat: hit.lat, lon: hit.lon };
-    destinationName = hit.name;
+    // Rua sem o número buscado: o nome avisa, para a mensagem não prometer a porta.
+    const approx = approximateNumber(hit);
+    destinationName = approx ? `${hit.name}, ${approx}` : hit.name;
   } else {
     return fail('Para onde você quer ir?');
   }
