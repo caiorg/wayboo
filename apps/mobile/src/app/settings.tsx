@@ -6,7 +6,7 @@ import { aiKeyInBrowser, clearAi, hasAiKey, saveAi } from '@/lib/aiKey';
 import { BACKGROUND_LOCATION_SUPPORTED } from '@/lib/backgroundLocation';
 import { api, ApiError, LocalSaveError, RegistrationLimitError, type DeviceInfo } from '@/lib/api';
 import { exportMyData, type ExportResult } from '@/lib/exportData';
-import { AI_PROVIDERS, normalizeApiUrl, useSettings, type AiProviderId, type ThemePref } from '@/lib/store';
+import { AI_PROVIDERS, DEFAULT_API_URL, normalizeApiUrl, useSettings, type AiProviderId, type ThemePref } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('pt-BR');
@@ -186,7 +186,9 @@ export default function SettingsScreen() {
   };
 
   const test = async () => {
-    const nextUrl = normalizeApiUrl(url);
+    // Campo vazio volta à URL padrão desta abertura.
+    const nextUrl = normalizeApiUrl(url) || normalizeApiUrl(DEFAULT_API_URL);
+    setUrl(nextUrl);
     // A confirmação vale para o servidor em que foi armada.
     if (nextUrl !== normalizeApiUrl(s.apiUrl)) {
       setDeleteState('idle');
@@ -252,6 +254,8 @@ export default function SettingsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
+          placeholder={DEFAULT_API_URL}
+          placeholderTextColor={t.textMuted}
           style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt }]}
           accessibilityLabel="URL da API"
         />

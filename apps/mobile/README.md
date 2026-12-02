@@ -85,4 +85,4 @@ EXPO_PUBLIC_API_URL=<url do túnel> bunx expo start --tunnel     # em apps/mobil
 
 O túnel rápido do `cloudflared` publica a API local para qualquer pessoa com a URL. Enquanto ele estiver ativo, ela pode registrar um aparelho em `/auth/device` e chamar `/assistant`, o que gera custo se a API tiver chave de um provedor de IA pago. Encerre o `cloudflared` quando o teste terminar.
 
-O app grava a URL da API na primeira abertura. Se a máquina mudar de IP ou de rede, ou se você passar a usar o túnel depois, troque a URL em Ajustes ou apague os dados do app.
+O app recalcula a URL padrão da API a cada abertura e só grava uma URL escolhida em Ajustes que seja diferente dela. Para voltar ao padrão, apague o campo em Ajustes e toque em Salvar e testar.
