@@ -33,6 +33,8 @@ export interface MapViewProps {
   initialCenter: Coord;
   onLongPress?: (p: LatLon) => void;
   onUserPan?: () => void;
+  /** Centro do mapa depois de cada movimento da câmera. Sem GPS, é a referência de origem e de "Alertas por perto". */
+  onCenterChange?: (center: Coord) => void;
   /** Toque num marcador de alerta. `id` é o alerta mostrado no marcador; o grupo sai de `groupIdsOf`. */
   onAlertPress?: (id: string) => void;
   /**

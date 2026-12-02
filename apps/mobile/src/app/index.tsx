@@ -1,6 +1,6 @@
 import { haversine, LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/map/MapView';
@@ -28,6 +28,31 @@ const FAB_TOP = 84;
 const FAB_SIZE = 48;
 const FAB_GAP = 10;
 const FAB_MARGIN = 6;
+
+/**
+ * Botões da coluna que cabem (`count`), de cima para baixo, com `nearby` por último. Com leitor de tela,
+ * `nearby` é o único caminho até os alertas e fica no lugar do último que caberia.
+ */
+function fitFabs(fabs: ReactElement[], nearby: ReactElement | null, count: number, screenReader: boolean): ReactElement[] {
+  const all = nearby ? [...fabs, nearby] : fabs;
+  if (!nearby || !screenReader || count < 1 || count >= all.length) return all.slice(0, count);
+  return [...fabs.slice(0, count - 1), nearby];
+}
+
+/** Leitor de tela ligado. Na web, o react-native-web sempre responde que sim. */
+function useScreenReader(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void AccessibilityInfo.isScreenReaderEnabled().then((v) => alive && setOn(v));
+    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return on;
+}
 
 export default function MapScreen() {
   const t = useTheme();
@@ -399,10 +424,7 @@ export default function MapScreen() {
     return selectedAlerts.nearby ? alertsInOrder(mapData.alerts, selectedAlerts.ids) : alertsByIds(mapData.alerts, selectedAlerts.ids);
   }, [selectedAlerts, mapData.alerts]);
   const sheetDistances = useMemo(
-    () =>
-      selectedAlerts?.nearby && here
-        ? new Map(sheetAlerts.map((a) => [a.id, haversine([here.lon, here.lat], [a.lon, a.lat])]))
-        : undefined,
+    () => (selectedAlerts?.nearby && here ? new Map(sheetAlerts.map((a) => [a.id, haversine([here.lon, here.lat], [a.lon, a.lat])])) : undefined),
     [selectedAlerts?.nearby, sheetAlerts, here?.lat, here?.lon], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // Todos os alertas do ponto saíram do mapa (expiraram ou foram negados): fecha a folha.
@@ -433,6 +455,7 @@ export default function MapScreen() {
   // A coluna mostra só os botões que cabem inteiros acima dele, de cima para baixo. Os outros somem até o painel encolher.
   const fabRoom = height - bottomHeight - insets.top - FAB_TOP - FAB_MARGIN;
   const fabCount = wide ? Infinity : Math.max(0, Math.floor((fabRoom + FAB_GAP) / (FAB_SIZE + FAB_GAP)));
+  const screenReader = useScreenReader();
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -443,6 +466,9 @@ export default function MapScreen() {
         initialCenter={SAO_PAULO}
         onLongPress={onLongPress}
         onUserPan={() => navigating && setFollow(false)}
+        onCenterChange={(c) => {
+          mapCenter.current = c;
+        }}
         attributionInset={attributionInset}
         onAlertPress={(id) => {
           // Com o cartão de chegada aberto, a folha ficaria escondida e apareceria sozinha depois.
@@ -487,20 +513,22 @@ export default function MapScreen() {
           </View>
 
           <View style={[styles.fabs, { top: insets.top + FAB_TOP }]} pointerEvents="box-none">
-            {[
-              <IconButton key="learn" icon="brain" label="Aprendizado" onPress={() => router.push('/insights')} color={t.learn} />,
-              <IconButton key="settings" icon="cog-outline" label="Ajustes" onPress={() => router.push('/settings')} />,
-              <IconButton
-                key="locate"
-                icon="crosshairs-gps"
-                label="Minha localização"
-                onPress={() => (here ? command({ type: 'center', center: [here.lon, here.lat], zoom: 15 }) : void startLocation())}
-              />,
-              <IconButton key="report" icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />,
-              ...(mapData.alerts.length
-                ? [<IconButton key="nearby" icon="map-marker-alert-outline" label="Alertas por perto" onPress={openNearbyAlerts} />]
-                : []),
-            ].slice(0, fabCount)}
+            {fitFabs(
+              [
+                <IconButton key="learn" icon="brain" label="Aprendizado" onPress={() => router.push('/insights')} color={t.learn} />,
+                <IconButton key="settings" icon="cog-outline" label="Ajustes" onPress={() => router.push('/settings')} />,
+                <IconButton
+                  key="locate"
+                  icon="crosshairs-gps"
+                  label="Minha localização"
+                  onPress={() => (here ? command({ type: 'center', center: [here.lon, here.lat], zoom: 15 }) : void startLocation())}
+                />,
+                <IconButton key="report" icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />,
+              ],
+              mapData.alerts.length ? <IconButton key="nearby" icon="map-marker-alert-outline" label="Alertas por perto" onPress={openNearbyAlerts} /> : null,
+              fabCount,
+              screenReader,
+            )}
           </View>
 
           <View style={panelStyle} pointerEvents="box-none" onLayout={onBottomLayout}>

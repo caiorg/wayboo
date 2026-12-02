@@ -24,7 +24,7 @@ function loadGlyphImages(): Promise<Record<string, ImageEntry>> {
 }
 
 /** Implementação nativa (iOS/Android). A versão web fica em MapView.web.tsx. */
-export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress, attributionInset }: MapViewProps) {
+export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onCenterChange, onAlertPress, attributionInset }: MapViewProps) {
   const cameraRef = useRef<CameraRef>(null);
   const sources = useMemo(() => buildSources(data), [data]);
   const layers = useMemo(() => layerSpecs(theme), [theme]);
@@ -65,6 +65,7 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
       onRegionWillChange={(e) => {
         if (e.nativeEvent.userInteraction) onUserPan?.();
       }}
+      onRegionDidChange={(e) => onCenterChange?.([e.nativeEvent.center[0], e.nativeEvent.center[1]])}
     >
       <Camera ref={cameraRef} initialViewState={{ center: initialCenter, zoom: 13 }} />
       <Images images={images} />

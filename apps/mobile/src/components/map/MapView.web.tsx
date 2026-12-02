@@ -46,13 +46,13 @@ function loadGlyphImages(): Promise<Record<string, GlyphImage>> {
 }
 
 /** Implementação web com maplibre-gl. Mesmas camadas e fontes da versão nativa. */
-export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onAlertPress, attributionInset }: MapViewProps) {
+export function MapView({ theme, data, camera, initialCenter, onLongPress, onUserPan, onCenterChange, onAlertPress, attributionInset }: MapViewProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
-  const latest = useRef({ data, theme, onLongPress, onUserPan, onAlertPress });
+  const latest = useRef({ data, theme, onLongPress, onUserPan, onCenterChange, onAlertPress });
   // Depois de cada commit e antes dos eventos do usuário: uma renderização descartada não vaza para os handlers.
   useLayoutEffect(() => {
-    latest.current = { data, theme, onLongPress, onUserPan, onAlertPress };
+    latest.current = { data, theme, onLongPress, onUserPan, onCenterChange, onAlertPress };
   });
 
   const install = (m: MlMap) => {
@@ -89,6 +89,10 @@ export function MapView({ theme, data, camera, initialCenter, onLongPress, onUse
     m.on('style.load', () => install(m));
     m.on('contextmenu', (e: MapMouseEvent) => latest.current.onLongPress?.({ lat: e.lngLat.lat, lon: e.lngLat.lng }));
     m.on('dragstart', () => latest.current.onUserPan?.());
+    m.on('moveend', () => {
+      const c = m.getCenter();
+      latest.current.onCenterChange?.([c.lng, c.lat]);
+    });
     // Caixa de 24 px em volta do toque: o marcador tem 9 a 14 px de raio, pouco para o dedo.
     // No nativo, o `GeoJSONSource` já usa 44 px. Filtra as camadas a cada toque porque trocar o estilo as recria.
     m.on('click', (e: MapMouseEvent) => {
