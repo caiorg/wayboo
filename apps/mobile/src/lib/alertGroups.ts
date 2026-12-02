@@ -1,4 +1,4 @@
-import { haversine, type AlertType, type RoadAlert } from '@wayboo/core';
+import { haversine, type AlertType, type LatLon, type RoadAlert } from '@wayboo/core';
 
 /** Do mais grave para o menos grave. Define o ícone de um grupo e quem fica por cima no mapa. */
 export const ALERT_SEVERITY: readonly AlertType[] = ['road_closed', 'accident', 'flood', 'hazard', 'traffic', 'pothole', 'speed_camera', 'police'];
@@ -50,7 +50,28 @@ export function alertsByIds(alerts: RoadAlert[], ids: readonly string[]): RoadAl
   return alerts.filter((a) => wanted.has(a.id)).sort(compare);
 }
 
-const totalVotes = (a: RoadAlert) => a.upvotes + a.downvotes;
+/** Pontos mostrados na folha "Alertas por perto". */
+export const NEARBY_GROUPS = 5;
+
+/**
+ * Ids dos alertas dos `limit` pontos mais perto de `from`, do ponto mais perto para o mais longe e,
+ * dentro do ponto, do mais grave para o menos grave. Caminho até a folha sem tocar no marcador (leitor de tela).
+ */
+export function nearbyAlertIds(alerts: RoadAlert[], from: LatLon, limit = NEARBY_GROUPS): string[] {
+  return groupAlerts(alerts)
+    .map((g) => ({ g, d: haversine([from.lon, from.lat], [g.lon, g.lat]) }))
+    .sort((x, y) => x.d - y.d)
+    .slice(0, limit)
+    .flatMap(({ g }) => g.alerts.map((a) => a.id));
+}
+
+/** Os alertas de `ids` que ainda estão na lista, na ordem de `ids`. */
+export function alertsInOrder(alerts: RoadAlert[], ids: readonly string[]): RoadAlert[] {
+  const byId = new Map(alerts.map((a) => [a.id, a]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+const totalVotes =(a: RoadAlert) => a.upvotes + a.downvotes;
 
 function pick(cur: RoadAlert, a: RoadAlert): RoadAlert {
   const [win, lose] = totalVotes(cur) > totalVotes(a) ? [cur, a] : [a, cur];

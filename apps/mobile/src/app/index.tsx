@@ -1,4 +1,4 @@
-import { LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
+import { haversine, LIVE_WINDOW_MS, type Brief, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
@@ -10,7 +10,7 @@ import { AlertSheet, ArrivalCard, ReportSheet, SuggestionCard } from '@/componen
 import { RouteSheet } from '@/components/RouteSheet';
 import { SearchPanel } from '@/components/SearchPanel';
 import { Card, IconButton, T } from '@/components/ui';
-import { alertsBox, alertsByIds, groupIdsOf, mergeAlerts, upsertAlerts } from '@/lib/alertGroups';
+import { alertsBox, alertsByIds, alertsInOrder, groupIdsOf, mergeAlerts, nearbyAlertIds, upsertAlerts } from '@/lib/alertGroups';
 import { AiKeyError, api, ApiError, RegistrationLimitError, type GeocodeResult } from '@/lib/api';
 import { checkReportAccuracy } from '@/lib/gpsAccuracy';
 import { startLocation, useLocationStore } from '@/lib/location';
@@ -54,8 +54,11 @@ export default function MapScreen() {
   const [reporting, setReporting] = useState(false);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [nearbyAlerts, setNearbyAlerts] = useState<RoadAlert[]>([]);
-  /** Ids do grupo do marcador tocado, enquanto a folha de detalhes está aberta. */
-  const [selectedAlerts, setSelectedAlerts] = useState<string[] | null>(null);
+  /**
+   * Alertas da folha de detalhes, enquanto ela está aberta: o grupo do marcador tocado ou, com `nearby`,
+   * os pontos mais perto na hora em que o botão "Alertas por perto" foi tocado, nessa ordem.
+   */
+  const [selectedAlerts, setSelectedAlerts] = useState<{ ids: string[]; nearby: boolean } | null>(null);
   /** Cópias mais novas que as das fontes: respostas de voto e recargas pontuais. Entram em `mergeAlerts` como correções. */
   const [freshAlerts, setFreshAlerts] = useState<RoadAlert[]>([]);
   /** Alertas que o servidor disse não existirem mais: 404 ao votar ou ausentes numa recarga pontual. */
@@ -300,6 +303,17 @@ export default function MapScreen() {
     setReporting(true);
   };
 
+  // Marcadores do mapa não chegam ao leitor de tela. Este botão abre a mesma folha com os pontos mais perto.
+  const openNearbyAlerts = () => {
+    if (session.status === 'arrived') return;
+    const from = here ?? { lon: mapCenter.current[0], lat: mapCenter.current[1] };
+    const ids = nearbyAlertIds(mapData.alerts, from);
+    if (!ids.length) return;
+    setReporting(false);
+    setSelectedAlerts({ ids, nearby: true });
+    if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(ids.length === 1 ? '1 alerta por perto' : `${ids.length} alertas por perto`);
+  };
+
   const vote = async (a: RoadAlert, up: boolean) => {
     setVoting((cur) => new Map(cur).set(a.id, up ? 'up' : 'down'));
     const voter = useSettings.getState().userId;
@@ -379,14 +393,32 @@ export default function MapScreen() {
     };
   }, [navigating, session.route, session.plan, session.stops, session.nav, plan, selected, stops, nearbyAlerts, freshAlerts, goneAlerts, here?.lat, here?.lon, fix?.accuracy, liveExpiry]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sheetAlerts = useMemo(() => (selectedAlerts ? alertsByIds(mapData.alerts, selectedAlerts) : []), [selectedAlerts, mapData.alerts]);
+  const sheetAlerts = useMemo(() => {
+    if (!selectedAlerts) return [];
+    // A ordem por distância fica congelada: linhas trocando de lugar durante a viagem atrapalham o voto.
+    return selectedAlerts.nearby ? alertsInOrder(mapData.alerts, selectedAlerts.ids) : alertsByIds(mapData.alerts, selectedAlerts.ids);
+  }, [selectedAlerts, mapData.alerts]);
+  const sheetDistances = useMemo(
+    () =>
+      selectedAlerts?.nearby && here
+        ? new Map(sheetAlerts.map((a) => [a.id, haversine([here.lon, here.lat], [a.lon, a.lat])]))
+        : undefined,
+    [selectedAlerts?.nearby, sheetAlerts, here?.lat, here?.lon], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   // Todos os alertas do ponto saíram do mapa (expiraram ou foram negados): fecha a folha.
   useEffect(() => {
     if (selectedAlerts && sheetAlerts.length === 0) setSelectedAlerts(null);
   }, [selectedAlerts, sheetAlerts.length]);
   const alertSheet =
     sheetAlerts.length > 0 ? (
-      <AlertSheet alerts={sheetAlerts} pending={voting} onVote={(a, up) => void vote(a, up)} onClose={() => setSelectedAlerts(null)} />
+      <AlertSheet
+        alerts={sheetAlerts}
+        title={selectedAlerts?.nearby ? 'Alertas por perto' : undefined}
+        distances={sheetDistances}
+        pending={voting}
+        onVote={(a, up) => void vote(a, up)}
+        onClose={() => setSelectedAlerts(null)}
+      />
     ) : null;
 
   const panelStyle = wide ? [styles.sidePanel, { top: insets.top + 84 }] : [styles.bottomPanel, { paddingBottom: insets.bottom + 10 }];
@@ -416,7 +448,7 @@ export default function MapScreen() {
           // Com o cartão de chegada aberto, a folha ficaria escondida e apareceria sozinha depois.
           if (session.status === 'arrived') return;
           setReporting(false);
-          setSelectedAlerts(groupIdsOf(mapData.alerts, id));
+          setSelectedAlerts({ ids: groupIdsOf(mapData.alerts, id), nearby: false });
         }}
       />
 
@@ -441,6 +473,7 @@ export default function MapScreen() {
               nav={session.nav}
               muted={session.muted}
               onReport={openReport}
+              onNearbyAlerts={mapData.alerts.length ? openNearbyAlerts : undefined}
               onMute={toggleMute}
               onStop={() => void stopNavigation()}
               onLayout={onBottomLayout}
@@ -464,6 +497,9 @@ export default function MapScreen() {
                 onPress={() => (here ? command({ type: 'center', center: [here.lon, here.lat], zoom: 15 }) : void startLocation())}
               />,
               <IconButton key="report" icon="alert-plus" label="Reportar" onPress={openReport} color={t.warning} />,
+              ...(mapData.alerts.length
+                ? [<IconButton key="nearby" icon="map-marker-alert-outline" label="Alertas por perto" onPress={openNearbyAlerts} />]
+                : []),
             ].slice(0, fabCount)}
           </View>
 

@@ -1,6 +1,19 @@
 import type { AlertType, RoadAlert } from '@wayboo/core';
 import { describe, expect, it } from 'vitest';
-import { ALERT_SEVERITY, alertsBox, alertsByIds, groupAlerts, upsertAlerts, groupIdsOf, mergeAlerts, SAME_SPOT_M, timeAgoPtBR, voteStatus } from '../src/lib/alertGroups';
+import {
+  ALERT_SEVERITY,
+  alertsBox,
+  alertsByIds,
+  alertsInOrder,
+  groupAlerts,
+  upsertAlerts,
+  groupIdsOf,
+  mergeAlerts,
+  nearbyAlertIds,
+  SAME_SPOT_M,
+  timeAgoPtBR,
+  voteStatus,
+} from '../src/lib/alertGroups';
 
 let seq = 0;
 function alert(type: AlertType, lat: number, lon: number, createdAt = '2026-11-23T10:00:00.000Z'): RoadAlert {
@@ -178,5 +191,37 @@ describe('upsertAlerts', () => {
     const b = alert('flood', -23.55, -46.63);
     const newer = { ...a, upvotes: 2 };
     expect(upsertAlerts([a], [newer, b])).toEqual([newer, b]);
+  });
+});
+
+describe('nearbyAlertIds', () => {
+  const here = { lat: -23.55, lon: -46.63 };
+
+  it('ordena os pontos do mais perto para o mais longe, com o mais grave primeiro dentro do ponto', () => {
+    const far = alert('road_closed', -23.55 + 900 * M, -46.63);
+    const nearPolice = alert('police', -23.55 + 100 * M, -46.63);
+    const nearFlood = alert('flood', -23.55 + 105 * M, -46.63);
+    const mid = alert('pothole', -23.55 - 400 * M, -46.63);
+    expect(nearbyAlertIds([far, nearPolice, mid, nearFlood], here)).toEqual([nearFlood.id, nearPolice.id, mid.id, far.id]);
+  });
+
+  it('para no limite de pontos, sem cortar um ponto ao meio', () => {
+    const a1 = alert('police', -23.55 + 100 * M, -46.63);
+    const a2 = alert('flood', -23.55 + 100 * M, -46.63);
+    const b = alert('pothole', -23.55 + 300 * M, -46.63);
+    const c = alert('hazard', -23.55 + 600 * M, -46.63);
+    expect(nearbyAlertIds([c, b, a1, a2], here, 2)).toEqual([a2.id, a1.id, b.id]);
+  });
+
+  it('sem alertas, a lista fica vazia', () => {
+    expect(nearbyAlertIds([], here)).toEqual([]);
+  });
+});
+
+describe('alertsInOrder', () => {
+  it('segue a ordem de ids e pula os que saíram da lista', () => {
+    const a = alert('police', -23.55, -46.63);
+    const b = alert('flood', -23.56, -46.63);
+    expect(alertsInOrder([a, b], [b.id, 'sumiu', a.id])).toEqual([b, a]);
   });
 });
