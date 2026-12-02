@@ -99,19 +99,36 @@ const SAME_PLACE_M = 300;
  * Mesmo nome longe dali (dois postos Shell na cidade) continua como dois resultados.
  */
 function merge(regional: PhotonFeature[], wide: PhotonFeature[], limit: number): PhotonFeature[] {
-  const out: PhotonFeature[] = [];
-  for (const f of [...regional.slice(0, REGION_FIRST), ...wide, ...regional.slice(REGION_FIRST)]) {
-    const k = featureKey(f);
-    const dup = out.some((o) => featureKey(o) === k && haversine(o.geometry.coordinates, f.geometry.coordinates) < SAME_PLACE_M);
-    if (!dup) out.push(f);
-  }
-  return out.slice(0, limit);
+  const unique = (fs: PhotonFeature[], out: PhotonFeature[] = []) => {
+    for (const f of fs) {
+      const k = featureKey(f);
+      if (!out.some((o) => featureKey(o) === k && haversine(o.geometry.coordinates, f.geometry.coordinates) < SAME_PLACE_M)) out.push(f);
+    }
+    return out;
+  };
+  // A cota vale para lugares distintos: duplicatas regionais não abrem espaço para a busca ampla.
+  const local = unique(regional);
+  return unique([...wide, ...local.slice(REGION_FIRST)], local.slice(0, REGION_FIRST)).slice(0, limit);
 }
 
 /** Algum resultado tem a rua citada na busca. Compara com a busca inteira porque o número pode ser parte do nome ("Rua 7 de Setembro"). */
 const hasStreet = (fs: PhotonFeature[], q: string) => {
   const text = ` ${norm(q)} `;
   return fs.some((f) => [f.properties.street, f.properties.name].some((v) => v && norm(v).length > 4 && text.includes(` ${norm(v)} `)));
+};
+
+/** Palavras que não distinguem um lugar de outro. */
+const STOPWORDS = new Set(['a', 'o', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no']);
+
+/** Tipo de via: não distingue uma rua da outra. */
+const STREET_TYPES = new Set(['rua', 'r', 'avenida', 'av', 'travessa', 'tv', 'alameda', 'al', 'praca', 'estrada', 'rodovia', 'via']);
+
+/** Algum resultado tem o número buscado numa rua com palavra em comum com a buscada ("Av. João Naves" e "Avenida João Naves de Ávila"). */
+const numberOnStreet = (fs: PhotonFeature[], address: { street: string; housenumber: string }) => {
+  const words = new Set(norm(address.street).split(' ').filter((w) => w.length > 2 && !STREET_TYPES.has(w) && !STOPWORDS.has(w)));
+  return fs.some(
+    (f) => f.properties.housenumber === address.housenumber && norm(f.properties.street ?? '').split(' ').some((w) => words.has(w)),
+  );
 };
 
 async function search(q: string, limit: number, near?: { lat: number; lon: number }, osmTag?: string, bbox?: BBox) {
@@ -139,40 +156,51 @@ export async function geocode(
 ): Promise<GeocodeResult[]> {
   const features = await search(q, limit, near, osmTag, bbox);
   const address = splitAddress(q);
-  // OSM no Brasil tem poucos números de porta. Sem o número nem a rua, busca só a rua.
-  if (address && !features.some((f) => f.properties.housenumber === address.housenumber) && !hasStreet(features, q)) {
+  // OSM no Brasil tem poucos números de porta. Sem a rua buscada nem o número nela, busca só a rua.
+  if (address && !hasStreet(features, q) && !numberOnStreet(features, address)) {
     const street = await search(address.street, limit, near, osmTag, bbox).catch(() => []);
     if (street.length) {
       return street.map((f) => {
         const r = toResult(f);
-        return { ...r, label: [`nº ${address.housenumber} aproximado`, r.label].filter(Boolean).join(' · ') };
+        return { ...r, label: [approxNote(address.housenumber), r.label].filter(Boolean).join(' · ') };
       });
     }
   }
   return features.map((f) => toResult(f, address?.housenumber));
 }
 
+const approxNote = (housenumber: string) => `nº ${housenumber} aproximado`;
+
+/** "nº 300 aproximado" quando o resultado é a rua sem o número buscado; senão null. */
+export function approximateNumber(r: GeocodeResult): string | null {
+  return /^nº \d+ aproximado/.exec(r.label)?.[0] ?? null;
+}
+
 /** Raio, em metros, em que o copiloto prefere um resultado parcial a um exato mais longe. */
 const NEAR_M = 100_000;
 
 /**
- * Melhor destino para o copiloto. Na região primeiro, prefere o endereço com o número pedido e depois
- * o nome com todas as palavras da busca; só então tenta os de fora. "Rua Machado de Assis 300" em
- * Uberlândia fica na rua local sem número, não no número exato em São Paulo.
+ * Melhor destino para o copiloto. Na região primeiro, prefere o nome com todas as palavras da busca
+ * inteiras (com o número pedido antes), depois com as palavras como prefixo ("Av" de "Avenida"); só então
+ * tenta os de fora. "Rua Machado de Assis 300" em Uberlândia fica na rua local sem número, não no número
+ * exato em São Paulo.
  */
 export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: number; lon: number }): GeocodeResult | undefined {
   const address = splitAddress(q);
-  const words = norm(address?.street ?? q).split(' ').filter((w) => w.length > 2);
-  const hasWords = (r: GeocodeResult) => {
-    const text = norm(`${r.name} ${r.label}`);
-    return words.every((w) => text.includes(w));
-  };
+  // Números da rua ("7" em "Rua 7 de Setembro") ficam: distinguem uma rua da outra.
+  const words = norm(address?.street ?? q)
+    .split(' ')
+    .filter((w) => w && !STOPWORDS.has(w));
+  const tokens = (r: GeocodeResult) => norm(`${r.name} ${r.label}`).split(' ');
+  const whole = (r: GeocodeResult) => words.every((w) => tokens(r).includes(w));
+  const prefix = (r: GeocodeResult) => words.every((w) => tokens(r).some((t) => t.startsWith(w)));
   const hasNumber = (r: GeocodeResult) => !!address && norm(r.name).split(' ').includes(address.housenumber);
   const isNear = (r: GeocodeResult) => haversine([origin.lon, origin.lat], [r.lon, r.lat]) <= NEAR_M;
-  const groups = [results.filter(isNear), results.filter((r) => !isNear(r))];
-  for (const g of groups) {
-    const hit = g.find((r) => hasWords(r) && hasNumber(r)) ?? g.find(hasWords);
-    if (hit) return hit;
+  for (const g of [results.filter(isNear), results.filter((r) => !isNear(r))]) {
+    for (const match of [whole, prefix]) {
+      const hit = g.find((r) => match(r) && hasNumber(r)) ?? g.find(match);
+      if (hit) return hit;
+    }
   }
   return results[0];
 }

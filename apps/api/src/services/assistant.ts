@@ -24,7 +24,7 @@ import { parseIntent } from '../ai/planner';
 import type { LlmProvider } from '../ai/providers';
 import { config } from '../config';
 import { db, getPlaces, getPrefs, getRoutineRoutes, getRoutines, saveRoutineRoutes, statsByPrefix } from '../db';
-import { bestMatch, currentWeather, geocode, STOP_QUERY, type BBox } from '../providers/geo-services';
+import { approximateNumber, bestMatch, currentWeather, geocode, STOP_QUERY, type BBox } from '../providers/geo-services';
 import { regionAt, regionalCalendar } from '../holidays';
 import { valhalla } from '../providers/routing';
 import { evaluatePlan, knownPlace, plan } from './planning';
@@ -77,7 +77,9 @@ export async function assistant(
     );
     if (!hit) return fail(`Não encontrei "${intent.destinationQuery}".`);
     destination = { lat: hit.lat, lon: hit.lon };
-    destinationName = hit.name;
+    // Rua sem o número buscado: o nome avisa, para a mensagem não prometer a porta.
+    const approx = approximateNumber(hit);
+    destinationName = approx ? `${hit.name}, ${approx}` : hit.name;
   } else {
     return fail('Para onde você quer ir?');
   }

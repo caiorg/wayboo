@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bestMatch, geocode, splitAddress, type GeocodeResult } from '../src/providers/geo-services';
+import { approximateNumber, bestMatch, geocode, splitAddress, type GeocodeResult } from '../src/providers/geo-services';
 
 type Props = { name?: string; street?: string; housenumber?: string; city?: string; osm_key?: string; osm_value?: string };
 const feature = (lon: number, lat: number, properties: Props) => ({ geometry: { coordinates: [lon, lat] }, properties });
@@ -97,6 +97,33 @@ describe('geocode', () => {
     expect(fn).toHaveBeenCalledTimes(4);
   });
 
+  it('o mesmo número em outra rua não impede a busca pela rua pedida', async () => {
+    const other = feature(-48.27, -18.91, { name: 'Loja', street: 'Avenida Brasil', housenumber: '300', city: 'Uberlândia' });
+    const street = feature(-48.28, -18.92, { name: 'Rua Tiradentes', city: 'Uberlândia', osm_key: 'highway' });
+    const fn = photon((p) => ({ features: p.get('q') === 'Rua Tiradentes' ? [street] : [other] }));
+    const [r] = await geocode('Rua Tiradentes 300', UDI);
+    expect(r).toMatchObject({ name: 'Rua Tiradentes', label: 'nº 300 aproximado · Uberlândia' });
+    expect(fn).toHaveBeenCalledTimes(4);
+  });
+
+  it('o número na mesma rua escrita abreviada dispensa a busca extra', async () => {
+    const ufu = feature(-48.26, -18.92, { name: '3D', street: 'Avenida João Naves de Ávila', housenumber: '2121', city: 'Uberlândia' });
+    const fn = photon(() => ({ features: [ufu] }));
+    const [r] = await geocode('Av. João Naves 2121', UDI);
+    expect(r!.name).toBe('Avenida João Naves de Ávila, 2121');
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('duplicatas regionais não tiram lugar distinto da cota da região', async () => {
+    const a = feature(-48.28, -18.92, { name: 'A', city: 'Uberlândia' });
+    const aOutline = feature(-48.2805, -18.9205, { name: 'A', city: 'Uberlândia' });
+    const others = ['B', 'C', 'D', 'E'].map((n, i) => feature(-48.27 + i * 0.01, -18.92, { name: n, city: 'Uberlândia' }));
+    const wide = Array.from({ length: 10 }, (_, i) => feature(-51 - i, -30, { name: `Longe ${i}`, city: 'Porto Alegre' }));
+    photon((p) => ({ features: p.has('bbox') ? [a, aOutline, ...others] : wide }));
+    const r = await geocode('rodoviaria i', UDI, undefined, 10);
+    expect(r.slice(0, 5).map((x) => x.name)).toEqual(['A', 'B', 'C', 'D', 'E']);
+  });
+
   it('não refaz a busca quando a rua já veio, mesmo sem o número', async () => {
     const street = feature(-48.28, -18.92, { name: 'Rua 7 de Setembro', city: 'Uberlândia', osm_key: 'highway' });
     const fn = photon(() => ({ features: [street] }));
@@ -137,8 +164,33 @@ describe('bestMatch', () => {
     expect(bestMatch('Hospital Santa Clara', [other, hit], UDI)).toBe(hit);
   });
 
+  it('prefere palavras inteiras a prefixos', () => {
+    const partial = r('Hospital Santa Claraval', 'Uberlândia', -18.92, -48.28);
+    const hit = r('Hospital Santa Clara', 'Uberlândia', -18.92, -48.28);
+    expect(bestMatch('Hospital Santa Clara', [partial, hit], UDI)).toBe(hit);
+  });
+
+  it('aceita abreviação como prefixo quando não há palavra inteira', () => {
+    const av = r('Avenida Paulista', 'São Paulo', -18.92, -48.28);
+    expect(bestMatch('Av Paulista', [localStreet, av], UDI)).toBe(av);
+  });
+
+  it('o número que faz parte do nome da rua conta', () => {
+    const wrong = r('Rua 15 de Setembro, 120', 'Uberlândia', -18.92, -48.28);
+    const right = r('Rua 7 de Setembro, 120', 'Uberlândia', -18.92, -48.28);
+    expect(bestMatch('Rua 7 de Setembro 120', [wrong, right], UDI)).toBe(right);
+  });
+
   it('sem nenhum resultado com as palavras, fica com o primeiro', () => {
     expect(bestMatch('Rodoviária', [localStreet, sp], UDI)).toBe(localStreet);
     expect(bestMatch('Rodoviária', [], UDI)).toBeUndefined();
+  });
+});
+
+describe('approximateNumber', () => {
+  const r = (label: string): GeocodeResult => ({ name: 'Rua X', label, lat: 0, lon: 0, category: null });
+  it('lê o aviso do fallback e ignora o resto', () => {
+    expect(approximateNumber(r('nº 300 aproximado · Uberlândia'))).toBe('nº 300 aproximado');
+    expect(approximateNumber(r('Uberlândia'))).toBeNull();
   });
 });
