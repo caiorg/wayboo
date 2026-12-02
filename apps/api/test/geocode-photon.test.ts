@@ -76,10 +76,41 @@ describe('geocode', () => {
   });
 
   it('com limite 10, resultados da busca ampla sobram depois de 5 da região', async () => {
-    const regional = [0, 1, 2, 3, 4, 5].map((i) => feature(-48.28 + i * 0.01, -18.92, { name: `Local ${i}`, city: 'Uberlândia' }));
+    const regional = [0, 1, 2, 3, 4, 5].map((i) => feature(-48.28 + i * 0.01, -18.92, { name: `Rodoviária ${i}`, city: 'Uberlândia' }));
     photon((p) => ({ features: p.has('bbox') ? regional : [poa] }));
-    const r = await geocode('rodoviaria h', UDI, undefined, 10);
-    expect(r.map((x) => x.name)).toEqual(['Local 0', 'Local 1', 'Local 2', 'Local 3', 'Local 4', 'Rodoviária', 'Local 5']);
+    const r = await geocode('rodoviaria', UDI, undefined, 10);
+    expect(r.map((x) => x.label)).toEqual([...Array(5).fill('Uberlândia'), 'Porto Alegre', 'Uberlândia']);
+  });
+
+  it('resultado de fora com todas as palavras vem antes do local parcial', async () => {
+    const udi = feature(-48.22, -18.88, { name: 'Aeroporto de Uberlândia', city: 'Uberlândia' });
+    const gru = feature(-46.47, -23.43, { name: 'Aeroporto Internacional de Guarulhos', city: 'Guarulhos' });
+    photon((p) => ({ features: p.has('bbox') ? [udi] : [gru, udi] }));
+    const r = await geocode('Aeroporto de Guarulhos', UDI);
+    expect(r.map((x) => x.name)).toEqual(['Aeroporto Internacional de Guarulhos', 'Aeroporto de Uberlândia']);
+  });
+
+  it('não espera a busca ampla lenta quando a regional já trouxe resultados', async () => {
+    const fn = vi.fn(async (input: string | URL | Request) => {
+      const regional = new URL(String(input)).searchParams.has('bbox');
+      if (!regional) await new Promise((r) => setTimeout(r, 3000));
+      return new Response(JSON.stringify({ features: regional ? [local] : [poa] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fn);
+    const t = Date.now();
+    const r = await geocode('rodoviaria j', UDI);
+    expect(Date.now() - t).toBeLessThan(1500);
+    expect(r.map((x) => x.label)).toEqual(['Uberlândia']);
+  });
+
+  it('sem resultado regional, espera a busca ampla', async () => {
+    const fn = vi.fn(async (input: string | URL | Request) => {
+      const regional = new URL(String(input)).searchParams.has('bbox');
+      if (!regional) await new Promise((r) => setTimeout(r, 800));
+      return new Response(JSON.stringify({ features: regional ? [] : [poa] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fn);
+    expect((await geocode('rodoviaria k', UDI)).map((x) => x.label)).toEqual(['Porto Alegre']);
   });
 
   it('endereço com o número achado mostra o endereço como nome', async () => {

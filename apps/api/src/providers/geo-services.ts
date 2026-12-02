@@ -60,6 +60,11 @@ const BIAS = { zoom: '14', location_bias_scale: '0.1' };
 const REGION_DEG = 1;
 /** Quantos resultados da região vêm antes dos de fora dela. */
 const REGION_FIRST = 5;
+/**
+ * Quanto a busca ampla pode atrasar a resposta depois que a regional trouxe resultados. Sem o teto, a
+ * resposta esperaria a mais lenta das duas (até o timeout de 10 s). A ampla que chega depois fica no cache.
+ */
+const WIDE_GRACE_MS = 500;
 
 async function photon(params: Record<string, string>): Promise<PhotonFeature[]> {
   const key = new URLSearchParams(params).toString();
@@ -69,6 +74,21 @@ async function photon(params: Record<string, string>): Promise<PhotonFeature[]> 
   geocodeCache.set(key, res.features);
   return res.features;
 }
+
+/** Palavras que não distinguem um lugar de outro. */
+const STOPWORDS = new Set(['a', 'o', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no']);
+
+/** Palavras da busca que distinguem o lugar, sem o número de porta. Números da rua ("7" em "Rua 7 de Setembro") ficam. */
+const queryWords = (q: string) =>
+  norm(splitAddress(q)?.street ?? q)
+    .split(' ')
+    .filter((w) => w && !STOPWORDS.has(w));
+
+/** Cada palavra da busca começa alguma palavra do texto ("av" casa com "avenida"). */
+const coversPrefix = (words: string[], text: string) => {
+  const tokens = norm(text).split(' ');
+  return words.length > 0 && words.every((w) => tokens.some((t) => t.startsWith(w)));
+};
 
 const norm = (s: string) =>
   s
@@ -95,10 +115,12 @@ const featureKey = (f: PhotonFeature) => {
 const SAME_PLACE_M = 300;
 
 /**
- * Região primeiro, depois o resto, sem repetir o mesmo lugar: o OSM costuma ter o nó e o contorno do prédio.
- * Mesmo nome longe dali (dois postos Shell na cidade) continua como dois resultados.
+ * Ordem: resultados da região com todas as palavras da busca (até 5), os de fora com todas as palavras, o resto
+ * da região e o resto de fora. Assim "Aeroporto de Guarulhos" perto de Uberlândia mostra Guarulhos antes do
+ * aeroporto local. Sem repetir o mesmo lugar: o OSM costuma ter o nó e o contorno do prédio. Mesmo nome longe
+ * dali (dois postos Shell na cidade) continua como dois resultados.
  */
-function merge(regional: PhotonFeature[], wide: PhotonFeature[], limit: number): PhotonFeature[] {
+function merge(q: string, regional: PhotonFeature[], wide: PhotonFeature[], limit: number): PhotonFeature[] {
   const unique = (fs: PhotonFeature[], out: PhotonFeature[] = []) => {
     for (const f of fs) {
       const k = featureKey(f);
@@ -106,9 +128,20 @@ function merge(regional: PhotonFeature[], wide: PhotonFeature[], limit: number):
     }
     return out;
   };
+  const words = queryWords(q);
+  const covers = (f: PhotonFeature) => {
+    const p = f.properties;
+    return coversPrefix(words, [p.name, p.street, p.district, p.city, p.state].filter(Boolean).join(' '));
+  };
   // A cota vale para lugares distintos: duplicatas regionais não abrem espaço para a busca ampla.
   const local = unique(regional);
-  return unique([...wide, ...local.slice(REGION_FIRST)], local.slice(0, REGION_FIRST)).slice(0, limit);
+  const localHit = local.filter(covers);
+  const order = [
+    ...wide.filter(covers),
+    ...local.filter((f) => !covers(f) || localHit.indexOf(f) >= REGION_FIRST),
+    ...wide.filter((f) => !covers(f)),
+  ];
+  return unique(order, localHit.slice(0, REGION_FIRST)).slice(0, limit);
 }
 
 /** Algum resultado tem a rua citada na busca. Compara com a busca inteira porque o número pode ser parte do nome ("Rua 7 de Setembro"). */
@@ -116,9 +149,6 @@ const hasStreet = (fs: PhotonFeature[], q: string) => {
   const text = ` ${norm(q)} `;
   return fs.some((f) => [f.properties.street, f.properties.name].some((v) => v && norm(v).length > 4 && text.includes(` ${norm(v)} `)));
 };
-
-/** Palavras que não distinguem um lugar de outro. */
-const STOPWORDS = new Set(['a', 'o', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no']);
 
 /** Tipo de via: não distingue uma rua da outra. */
 const STREET_TYPES = new Set(['rua', 'r', 'avenida', 'av', 'travessa', 'tv', 'alameda', 'al', 'praca', 'estrada', 'rodovia', 'via']);
@@ -142,9 +172,16 @@ async function search(q: string, limit: number, near?: { lat: number; lon: numbe
   const lat = Number(biased.lat);
   const lon = Number(biased.lon);
   const region = [lon - REGION_DEG, lat - REGION_DEG, lon + REGION_DEG, lat + REGION_DEG].map((v) => v.toFixed(2)).join(',');
-  const [regional, wide] = await Promise.allSettled([photon({ ...biased, bbox: region }), photon(biased)]);
-  if (regional.status === 'rejected' && wide.status === 'rejected') throw regional.reason;
-  return merge(regional.status === 'fulfilled' ? regional.value : [], wide.status === 'fulfilled' ? wide.value : [], limit);
+  const settle = (p: Promise<PhotonFeature[]>) => p.then((v) => ({ v }), (e: unknown) => ({ e }));
+  const regionalP = settle(photon({ ...biased, bbox: region }));
+  const wideP = settle(photon(biased));
+  const regional = await regionalP;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WIDE_GRACE_MS)));
+  const wide = 'v' in regional && regional.v.length ? await Promise.race([wideP, late]) : await wideP;
+  clearTimeout(timer);
+  if ('e' in regional && wide && 'e' in wide) throw regional.e;
+  return merge(q, 'v' in regional ? regional.v : [], wide && 'v' in wide ? wide.v : [], limit);
 }
 
 export async function geocode(
@@ -187,13 +224,12 @@ const NEAR_M = 100_000;
  */
 export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: number; lon: number }): GeocodeResult | undefined {
   const address = splitAddress(q);
-  // Números da rua ("7" em "Rua 7 de Setembro") ficam: distinguem uma rua da outra.
-  const words = norm(address?.street ?? q)
-    .split(' ')
-    .filter((w) => w && !STOPWORDS.has(w));
-  const tokens = (r: GeocodeResult) => norm(`${r.name} ${r.label}`).split(' ');
-  const whole = (r: GeocodeResult) => words.every((w) => tokens(r).includes(w));
-  const prefix = (r: GeocodeResult) => words.every((w) => tokens(r).some((t) => t.startsWith(w)));
+  const words = queryWords(q);
+  const whole = (r: GeocodeResult) => {
+    const tokens = norm(`${r.name} ${r.label}`).split(' ');
+    return words.every((w) => tokens.includes(w));
+  };
+  const prefix = (r: GeocodeResult) => coversPrefix(words, `${r.name} ${r.label}`);
   const hasNumber = (r: GeocodeResult) => !!address && norm(r.name).split(' ').includes(address.housenumber);
   const isNear = (r: GeocodeResult) => haversine([origin.lon, origin.lat], [r.lon, r.lat]) <= NEAR_M;
   for (const g of [results.filter(isNear), results.filter((r) => !isNear(r))]) {
