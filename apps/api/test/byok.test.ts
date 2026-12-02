@@ -1,6 +1,8 @@
 import { Writable } from 'node:stream';
 import type { PlanResponse } from '@wayboo/core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { anthropicProvider, openAiCompatibleProvider, openRouterProvider, tryLlm, type LlmProvider } from '../src/ai/providers';
 import { buildApp } from '../src/app';
 import { db } from '../src/db';
 import { client, makeRoute, type User } from './helpers';
@@ -64,10 +66,9 @@ function ok(out: object) {
 }
 
 /** Corpo de erro como cada provedor manda. A OpenAI ecoa parte da chave na mensagem do 401. */
-function failing(status: number, provider: Provider) {
+function failing(status: number, provider: Provider, key: string = KEYS[provider]) {
   return (url: string): Response => {
     if (url.endsWith('/endpoints')) return ok({})(url);
-    const key = KEYS[provider];
     if (provider === 'anthropic')
       return json({ type: 'error', error: { type: 'authentication_error', message: `invalid x-api-key ${key}` }, request_id: 'req_1' }, status);
     if (provider === 'openai')
@@ -296,6 +297,26 @@ describe('BYOK', () => {
     // Sem a chave do usuário, o limite não vale: o provedor do servidor segue disponível.
     const plain = await app.inject({ method: 'POST', url: '/insights/narrative', headers: { authorization: `Bearer ${user.token}` }, payload: {} });
     expect(plain.statusCode).toBe(200);
+  });
+
+  it('com a chave do servidor, o log de erro do provedor não ecoa trecho dela', async () => {
+    const fetch = globalThis.fetch;
+    const servers: Record<Provider, LlmProvider> = {
+      anthropic: anthropicProvider(MODELS.anthropic, { apiKey: SERVER_KEY, baseURL: 'https://api.anthropic.com', fetch }),
+      openai: openAiCompatibleProvider({ name: 'openai', model: MODELS.openai, apiKey: SERVER_KEY, baseURL: 'https://api.openai.com/v1', fetch }),
+      openrouter: openRouterProvider({ model: MODELS.openrouter, apiKey: SERVER_KEY, fetch }),
+    };
+    const lines: string[] = [];
+    for (const [provider, p] of Object.entries(servers) as [Provider, LlmProvider][]) {
+      reply = failing(401, provider, SERVER_KEY);
+      const call = (ai: LlmProvider) => ai.generateObject({ system: 's', prompt: 'p', schema: z.object({ ok: z.boolean() }), schemaName: 'x' });
+      const res = await tryLlm(call, (m) => void lines.push(m), p);
+      expect(res).toBeNull();
+    }
+    expect(lines).toHaveLength(3);
+    // Classe e status ficam no log para diagnóstico.
+    for (const line of lines) expect(line).toMatch(/^IA indisponível \(\w+\/[\w/.-]+\): \w+ HTTP 401$/);
+    expect(lines.join('\n')).not.toContain(FRAGMENT);
   });
 
   it('a chave não aparece em log, console, banco nem export', { timeout: 60_000 }, async () => {

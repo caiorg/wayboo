@@ -29,6 +29,19 @@ export class AiError extends Error {
 
 type Fetch = typeof globalThis.fetch;
 
+/** Código HTTP do erro do SDK ou de `AiError`. */
+export const statusOf = (e: unknown) => {
+  const s = (e as { status?: unknown } | null)?.status;
+  return typeof s === 'number' ? s : undefined;
+};
+
+/** Só a classe do erro e o status HTTP: a OpenAI ecoa parte da chave na mensagem do 401, e a Anthropic manda o corpo inteiro. */
+export function errorKind(e: unknown): string {
+  const status = statusOf(e);
+  const kind = e instanceof Error ? e.name : typeof e;
+  return status === undefined ? kind : `${kind} HTTP ${status}`;
+}
+
 /**
  * Memoiza `load`. Se falhar, a próxima chamada tenta de novo.
  * Os SDKs só são importados na primeira chamada: sem IA configurada, o servidor e os testes não pagam o import.
@@ -249,7 +262,8 @@ export async function tryLlm<T>(fn: (p: LlmProvider) => Promise<T>, log: (msg: s
       log(`IA do usuário indisponível (${provider.name}/${provider.model}): ${provider.userKey.summary(e)}`);
       return null;
     }
-    log(`IA indisponível (${provider.name}/${provider.model}): ${e instanceof Error ? e.message : String(e)}`);
+    // A mensagem de `AiError` é nossa; a do SDK traz o texto do provedor, que pode ecoar a chave do servidor.
+    log(`IA indisponível (${provider.name}/${provider.model}): ${e instanceof AiError ? e.message : errorKind(e)}`);
     return null;
   }
 }

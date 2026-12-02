@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { z } from 'zod';
 import { HttpError } from '../providers/http';
-import { anthropicProvider, openAiCompatibleProvider, OPENROUTER_BASE_URL, openRouterProvider, type LlmProvider } from './providers';
+import { anthropicProvider, errorKind, openAiCompatibleProvider, OPENROUTER_BASE_URL, openRouterProvider, statusOf, type LlmProvider } from './providers';
 
 /**
  * BYOK: o app manda a chave do usuário em cada requisição de IA (`x-ai-provider`, `x-ai-model`, `x-ai-key`).
@@ -92,11 +92,6 @@ function userKeyFetch(apiKey: string): typeof globalThis.fetch {
   };
 }
 
-const statusOf = (e: unknown) => {
-  const s = (e as { status?: unknown } | null)?.status;
-  return typeof s === 'number' ? s : undefined;
-};
-
 /** Erro de configuração do usuário (chave, crédito, modelo) em texto nosso; o texto do provedor fica de fora. */
 function configError(e: unknown, { provider, model }: Byok): Error | null {
   const { name, f } = NAMES[provider];
@@ -111,13 +106,6 @@ function configError(e: unknown, { provider, model }: Byok): Error | null {
   return null;
 }
 
-/** Só a classe do erro e o status HTTP: a OpenAI ecoa parte da chave na mensagem do 401, e a Anthropic manda o corpo inteiro. */
-function summary(e: unknown): string {
-  const status = statusOf(e);
-  const kind = e instanceof Error ? e.name : typeof e;
-  return status === undefined ? kind : `${kind} HTTP ${status}`;
-}
-
 /** Provedor criado por requisição com a chave do usuário. */
 export function byokProvider(b: Byok): LlmProvider {
   const { provider, model, apiKey } = b;
@@ -129,5 +117,5 @@ export function byokProvider(b: Byok): LlmProvider {
       : provider === 'openai'
         ? openAiCompatibleProvider({ name: 'openai', model, apiKey, baseURL: BASE_URL.openai, fetch, ignoreEnv: true, logLevel: 'off' })
         : openRouterProvider({ model, apiKey, baseURL: BASE_URL.openrouter, fetch, logLevel: 'off' });
-  return { ...base, userKey: { configError: (e) => configError(e, b), summary } };
+  return { ...base, userKey: { configError: (e) => configError(e, b), summary: errorKind } };
 }
