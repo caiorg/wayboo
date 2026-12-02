@@ -1,6 +1,6 @@
 import type { DayType, EtaEstimate, EtaFactor, Route, TripContext } from '../types';
 import type { HolidayCalendar } from './holidays';
-import { liveAlpha, type LiveTraffic } from './live';
+import { liveAlpha, liveFade, type LiveTraffic } from './live';
 import {
   BIN_MINUTES,
   BINS_PER_DAY,
@@ -82,7 +82,8 @@ const ROOT: Shrunk = { mean: 0, variance: 0.05, w: 0 };
  * Faixas de pico em dia útil (minuto do dia local, início inclusivo, fim exclusivo). Feriado conta como domingo.
  * Sem histórico nem ao vivo, o ETA é o fluxo livre do roteador e a variância de `ROOT` não sabe do pico: com a saída
  * numa dessas faixas, o p90 cresce até `PEAK_P90_FACTOR`. O ganho cai linearmente até zero quando a confiança chega
- * a `PEAK_LOW_CONFIDENCE` e na parte da rota coberta pelo ao vivo. A duração e o p10 não mudam.
+ * a `PEAK_LOW_CONFIDENCE` e na parte da rota coberta pelo ao vivo, pesada pela validade da medida (`liveFade`).
+ * A duração e o p10 não mudam.
  */
 export const PEAK_WINDOWS: readonly (readonly [number, number])[] = [
   [7 * 60, 10 * 60],
@@ -203,12 +204,13 @@ export function predictEta(input: EtaInput): EtaEstimate {
     const bin = Math.floor(minute / BIN_MINUTES);
     const est = estimateSegment(s.key, lt.dayType, bin, user, crowd, now);
     const live = input.live?.segments.get(s.key);
-    const alpha = live ? liveAlpha(live, departAt + elapsed * 1000, input.live!.at) : 0;
+    const entryAt = departAt + elapsed * 1000;
+    const alpha = live ? liveAlpha(live, entryAt, input.live!.at) : 0;
     const mean = live ? est.mean + alpha * (live.mean - est.mean) : est.mean;
     const dur = s.baseDurationS * Math.exp(mean);
     histTotal += s.baseDurationS * Math.exp(est.mean);
     liveWeighted += dur * alpha;
-    if (alpha > 0) liveCovered += dur;
+    if (live) liveCovered += dur * liveFade(entryAt, input.live!.at);
     segmentDurationsS.push(dur);
     elapsed += dur;
     sigmaWeighted += dur * Math.sqrt(est.variance);

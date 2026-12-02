@@ -14,6 +14,7 @@ import {
   haversine,
   inferKinds,
   learnFromTrip,
+  LIVE_HORIZON_MS,
   localTime,
   markVisitedStops,
   matchPlace,
@@ -504,15 +505,36 @@ describe('ETA sem dado de trânsito no pico', () => {
     expect(spread(peak)).toBeCloseTo(spread(eta(OFF_PEAK, crowd)), 9);
   });
 
-  it('não muda a rota com ao vivo em todos os trechos', () => {
-    const live = (at: number): LiveTraffic => ({
-      at,
-      segments: new Map(r.segments.map((s) => [s.key, { mean: Math.log(1.5), w: 3, users: 3 }])),
-    });
+  const live = (at: number): LiveTraffic => ({
+    at,
+    segments: new Map(r.segments.map((s) => [s.key, { mean: Math.log(1.5), w: 3, users: 3 }])),
+  });
+
+  it('com ao vivo em todos os trechos, só alarga a parte em que a medida já envelheceu', () => {
     const peak = eta(PEAK, new Map(), live(PEAK));
-    expect(peak.liveShare).toBe(1);
-    expect(spread(peak)).toBeCloseTo(spread(eta(OFF_PEAK, new Map(), live(OFF_PEAK))), 9);
+    expect(peak.liveShare).toBeGreaterThan(0.8);
+    expect(peak.liveShare).toBeLessThan(1);
+    expect(spread(peak) / spread(eta(OFF_PEAK, new Map(), live(OFF_PEAK)))).toBeCloseTo(
+      PEAK_P90_FACTOR ** (1 - peak.liveShare),
+      9,
+    );
     expect(eta(PEAK).liveShare).toBe(0);
+  });
+
+  it('o alargamento volta aos poucos quando o ao vivo perde validade', () => {
+    // Um trecho só: sem a ponderação pela idade, ele contaria como coberto até o último segundo do horizonte.
+    const seg = { ...r.segments[0]!, baseDurationS: 600 };
+    const one: Route = { ...r, baseDurationS: 600, segments: [seg] };
+    const run = (at: number) =>
+      predictEta({ route: one, departAt: PEAK, timeZone: TZ, user: new Map(), crowd: new Map(), ctx: NO_CTX, live: {
+        at,
+        segments: new Map([[seg.key, { mean: Math.log(2), w: 3, users: 3 }]]),
+      } });
+    const before = run(PEAK - LIVE_HORIZON_MS + 1000);
+    const after = run(PEAK - LIVE_HORIZON_MS);
+    expect(before.liveShare).toBeGreaterThan(0);
+    expect(after.liveShare).toBe(0);
+    expect(before.p90S / after.p90S).toBeCloseTo(1, 3);
   });
 });
 
