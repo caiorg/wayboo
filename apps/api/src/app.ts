@@ -254,7 +254,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
 
   app.post('/trips', async (req) => {
     const b = StartTripSchema.parse(req.body);
-    return startTrip(userOf(req), b.planId, b.routeIndex, b.timeZone);
+    return startTrip(userOf(req), b.planId, b.routeIndex, b.timeZone, b.t);
   });
 
   app.post('/trips/:id/samples', async (req) => {
@@ -265,7 +265,7 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
   app.post('/trips/:id/reroute', async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const b = RerouteSchema.parse(req.body);
-    return rerouteTrip(userOf(req), id, b.planId, b.routeIndex);
+    return rerouteTrip(userOf(req), id, b.planId, b.routeIndex, b.t);
   });
 
   app.post('/trips/:id/finish', async (req) => {

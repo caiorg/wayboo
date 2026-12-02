@@ -49,7 +49,22 @@ function ownTrip(userId: string, tripId: string): Row {
   return t;
 }
 
-export function startTrip(userId: string, planId: string, routeIndex: number, timeZone: string): { tripId: string } {
+/**
+ * Início da etapa no relógio do aparelho, o mesmo de `samples.t`, para separar as amostras sem misturar com o relógio
+ * do servidor. Etapa gravada sem o `t` do app (versão antiga): cai no relógio do servidor.
+ */
+const legStart = (leg: Row) => Number(leg.device_started_at ?? leg.started_at);
+
+/**
+ * Quanto o relógio do aparelho estava à frente do servidor, medido no início da viagem. A primeira etapa marca o
+ * pedido; as seguintes marcam o fix que saiu da rota, anterior ao pedido. Desconhecida sem o `t` do app.
+ */
+function clockOffset(tripId: string): number | undefined {
+  const first = db.prepare('SELECT started_at, device_started_at FROM trip_legs WHERE trip_id = ? AND seq = 0').get(tripId) as Row | undefined;
+  return first?.device_started_at == null ? undefined : Number(first.device_started_at) - Number(first.started_at);
+}
+
+export function startTrip(userId: string, planId: string, routeIndex: number, timeZone: string, deviceT?: number): { tripId: string } {
   const plan = getPlan(userId, planId);
   if (!plan) throw new HttpError(404, 'Plano não encontrado ou expirado');
   const chosen = plan.routes[routeIndex];
@@ -75,7 +90,13 @@ export function startTrip(userId: string, planId: string, routeIndex: number, ti
       plan.destinationPlace?.id ?? null,
       JSON.stringify({ ...plan.context, weather: undefined }),
     );
-    db.prepare('INSERT INTO trip_legs (trip_id, seq, started_at, plan_id, route_index) VALUES (?, 0, ?, ?, ?)').run(tripId, now, planId, routeIndex);
+    db.prepare('INSERT INTO trip_legs (trip_id, seq, started_at, device_started_at, plan_id, route_index) VALUES (?, 0, ?, ?, ?, ?)').run(
+      tripId,
+      now,
+      deviceT ?? null,
+      planId,
+      routeIndex,
+    );
 
     // A escolha entre alternativas é o sinal de preferência mais direto.
     if (plan.routes.length > 1) {
@@ -125,20 +146,26 @@ function recordLiveTraffic(userId: string, tripId: string, prevLastT: number, la
   if (!leg) return;
   const route = getPlan(userId, String(leg.plan_id))?.routes[Number(leg.route_index)]?.route;
   if (!route) return;
-  // Como em `finishTrip`, a etapa começa em `started_at` do servidor, comparado ao `t` das amostras.
-  const samples = getSamples(tripId, Math.max(Number(leg.started_at) - 5000, lastT - LIVE_LOOKBACK_MS)).filter((s) => s.t <= lastT);
+  const samples = getSamples(tripId, Math.max(legStart(leg) - 5000, lastT - LIVE_LOOKBACK_MS)).filter((s) => s.t <= lastT);
   const fresh = analyzeTrace(route, samples).observations.filter((o) => o.enteredAt + o.durationS * 1000 > prevLastT);
-  saveLiveObservations(userId, liveObservations(route, fresh, lastT, now), now);
+  saveLiveObservations(userId, liveObservations(route, fresh, lastT, now, clockOffset(tripId)), now);
 }
 
-export function rerouteTrip(userId: string, tripId: string, planId: string, routeIndex: number): { seq: number } {
+export function rerouteTrip(userId: string, tripId: string, planId: string, routeIndex: number, deviceT?: number): { seq: number } {
   const trip = ownTrip(userId, tripId);
   if (trip.status !== 'active') throw new HttpError(409, 'Viagem já encerrada');
   const plan = getPlan(userId, planId);
   if (!plan?.routes[routeIndex]) throw new HttpError(404, 'Plano não encontrado');
   const r = db.prepare('SELECT COALESCE(MAX(seq), -1) + 1 AS next FROM trip_legs WHERE trip_id = ?').get(tripId) as Row;
   const seq = Number(r.next);
-  db.prepare('INSERT INTO trip_legs (trip_id, seq, started_at, plan_id, route_index) VALUES (?, ?, ?, ?, ?)').run(tripId, seq, Date.now(), planId, routeIndex);
+  db.prepare('INSERT INTO trip_legs (trip_id, seq, started_at, device_started_at, plan_id, route_index) VALUES (?, ?, ?, ?, ?, ?)').run(
+    tripId,
+    seq,
+    Date.now(),
+    deviceT ?? null,
+    planId,
+    routeIndex,
+  );
   return { seq };
 }
 
@@ -194,8 +221,8 @@ export function finishTrip(userId: string, tripId: string): FinishTripResponse {
       const plan = getPlan(userId, String(leg.plan_id));
       const route = plan?.routes[Number(leg.route_index)]?.route;
       if (!plan || !route) return;
-      const from = Number(leg.started_at);
-      const to = i + 1 < legs.length ? Number(legs[i + 1]!.started_at) : Infinity;
+      const from = legStart(leg);
+      const to = i + 1 < legs.length ? legStart(legs[i + 1]!) : Infinity;
       const legSamples = samples.filter((s) => s.t >= from - 5000 && s.t < to);
       const trace = analyzeTrace(route, legSamples);
       if (i === legs.length - 1) arrived = trace.reachedEnd;

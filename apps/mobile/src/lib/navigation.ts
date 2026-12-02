@@ -310,7 +310,8 @@ async function reroute(fix: NavFix) {
     const next = await api.plan(rerouteRequest(s.plan, fix, s.stops, { avoidTolls, avoidHighways, avoidFerries: false }));
     if (gen !== sessionGen) return;
     const chosen = next.routes[next.recommendedIndex]!;
-    if (s.tripId) await api.reroute(s.tripId, next.planId, next.recommendedIndex);
+    // A etapa nova começa no fix que saiu da rota, a origem do plano novo.
+    if (s.tripId) await api.reroute(s.tripId, next.planId, next.recommendedIndex, fix.t);
     // Encerrada (ou trocada por outra) durante o recálculo: não ressuscita o navegador.
     if (gen !== sessionGen || finishing || useNavSession.getState().status !== 'navigating') return;
     // Só depois do registro: se ele falhar, navegador, rota e plano continuam todos na rota anterior.

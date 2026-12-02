@@ -84,6 +84,10 @@ const NOT_DELETED = 'NOT EXISTS (SELECT 1 FROM deleted_users WHERE user_id = ?)'
 if (!db.prepare("SELECT 1 FROM pragma_table_info('trips') WHERE name = 'last_sample_at'").get()) {
   db.exec('ALTER TABLE trips ADD COLUMN last_sample_at INTEGER');
 }
+// Início da etapa no relógio do aparelho. Nulo nas etapas gravadas antes dele ou por versões do app que não o mandam.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('trip_legs') WHERE name = 'device_started_at'").get()) {
+  db.exec('ALTER TABLE trip_legs ADD COLUMN device_started_at INTEGER');
+}
 
 /**
  * Acrescenta a `devices` o id público (o que `GET /devices` mostra, nunca o hash), o último uso e a revogação.
