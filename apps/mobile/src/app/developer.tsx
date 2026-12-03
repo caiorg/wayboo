@@ -1,5 +1,5 @@
 import { Redirect, router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { UpdateDetails } from '@/components/AboutCard';
 import { AdminPanel } from '@/components/AdminPanel';
@@ -36,6 +36,8 @@ export default function DeveloperScreen() {
   const [aiMsg, setAiMsg] = useState<string | null>(null);
   // Provedores que o servidor aceita com chave própria; null antes do teste de conexão.
   const [serverByok, setServerByok] = useState<string[] | null>(null);
+  // Só o teste mais recente mostra resultado: um teste antigo que termina depois falaria de outro servidor.
+  const testGen = useRef(0);
   // A chave salva só vale para o provedor em que foi salva.
   const keyKept = aiKeySaved && aiProvider !== null && s.ai?.provider === aiProvider;
 
@@ -87,14 +89,18 @@ export default function DeveloperScreen() {
     const nextUrl = normalizeApiUrl(url) || normalizeApiUrl(DEFAULT_API_URL);
     setUrl(nextUrl);
     s.set({ apiUrl: nextUrl });
+    const g = ++testGen.current;
+    // Os provedores aceitos eram do servidor anterior; só a resposta deste servidor os preenche.
+    setServerByok(null);
     setStatus('Testando…');
     try {
       const h = await api.health();
+      if (g !== testGen.current) return;
       setServerByok(h.byok ?? []);
       const ai = h.ai ? `IA: ${h.ai.provider} (${h.ai.model}).` : 'IA desativada: o copiloto usa regras.';
       setStatus(`Conectado. ${ai} ${h.map ? 'Mapa do próprio servidor.' : 'Mapa público (OpenFreeMap).'}`);
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : 'Falha');
+      if (g === testGen.current) setStatus(e instanceof Error ? e.message : 'Falha');
     }
   };
 

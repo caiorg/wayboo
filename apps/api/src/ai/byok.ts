@@ -98,11 +98,11 @@ function configError(e: unknown, { provider, model }: Byok): Error | null {
   const status = statusOf(e);
   const { code, type } = (e ?? {}) as { code?: unknown; type?: unknown };
   const quota = status === 402 || (status === 429 && (code === 'insufficient_quota' || type === 'insufficient_quota'));
-  if (status === 401) return new HttpError(422, `A chave de IA foi recusada ${f ? 'pela' : 'pelo'} ${name}. Confira a chave na área de desenvolvedor do app.`);
+  if (status === 401) return new HttpError(422, `A chave de IA foi recusada ${f ? 'pela' : 'pelo'} ${name}. Confira a chave na área de desenvolvedor do app (toque 7 vezes na versão, em Ajustes > Sobre).`);
   if (status === 403)
-    return new HttpError(422, `A chave de IA não tem permissão para usar ${model} ${f ? 'na' : 'no'} ${name}. Confira o modelo na área de desenvolvedor do app.`);
-  if (quota) return new HttpError(422, `A conta ${f ? 'da' : 'do'} ${name} está sem crédito para esta chave. Confira na área de desenvolvedor do app.`);
-  if (status === 404) return new HttpError(422, `${f ? 'A' : 'O'} ${name} não encontrou o modelo ${model}. Confira o nome na área de desenvolvedor do app.`);
+    return new HttpError(422, `A chave de IA não tem permissão para usar ${model} ${f ? 'na' : 'no'} ${name}. Confira o modelo na área de desenvolvedor do app (toque 7 vezes na versão, em Ajustes > Sobre).`);
+  if (quota) return new HttpError(422, `A conta ${f ? 'da' : 'do'} ${name} está sem crédito para esta chave. Confira na área de desenvolvedor do app (toque 7 vezes na versão, em Ajustes > Sobre).`);
+  if (status === 404) return new HttpError(422, `${f ? 'A' : 'O'} ${name} não encontrou o modelo ${model}. Confira o nome na área de desenvolvedor do app (toque 7 vezes na versão, em Ajustes > Sobre).`);
   return null;
 }
 

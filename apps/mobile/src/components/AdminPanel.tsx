@@ -72,7 +72,7 @@ export function AdminPanel() {
     );
   } else {
     const stage = adminStage(me);
-    if (stage === 'activate') body = <Activate onActivated={(r) => (setSetup(r), void loadMe())} />;
+    if (stage === 'activate') body = <Activate onActivated={(r) => (setSetup(r), void loadMe())} onUncertain={() => void loadMe()} />;
     else if (stage === 'no-role') body = <NoRole userId={me.userId} />;
     else if (stage === 'totp') body = <TotpEnroll setup={setup} setSetup={setSetup} onConfirmed={() => (setSetup(null), void loadMe())} onStale={() => void loadMe()} />;
     else return <Ready key={`${apiUrl} ${localId}`} me={me} onStale={() => void loadMe()} />;
@@ -87,7 +87,8 @@ export function AdminPanel() {
   );
 }
 
-function Activate({ onActivated }: { onActivated: (r: TotpSetup) => void }) {
+/** `onUncertain`: a resposta se perdeu e o servidor pode já ter dado o papel (o código vale uma vez). */
+function Activate({ onActivated, onUncertain }: { onActivated: (r: TotpSetup) => void; onUncertain: () => void }) {
   const t = useTheme();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,6 +102,7 @@ function Activate({ onActivated }: { onActivated: (r: TotpSetup) => void }) {
       await inSession(api.admin.activate(code.trim()), onActivated);
     } catch (e) {
       setMsg(adminErrorMessage(e));
+      if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) onUncertain();
     }
     setBusy(false);
   };
@@ -252,6 +254,8 @@ function TotpEnroll({
   );
 }
 
+type Section = 'settings' | 'log' | 'developers';
+
 /** Ação que espera o código do autenticador: aparece no item que a pediu. */
 type Pending = { id: string; label: string; run: (totp: string) => Promise<void> };
 
@@ -310,41 +314,60 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
   const [logMore, setLogMore] = useState(false);
   const [logBusy, setLogBusy] = useState(false);
   const [developers, setDevelopers] = useState<AdminDeveloper[] | null>(null);
+  // Erro de leitura por seção, com nova tentativa só da seção afetada.
+  const [loadError, setLoadError] = useState<Record<Section, string | null>>({ settings: null, log: null, developers: null });
+  // Uma leitura vale só se nenhuma leitura ou gravação mais nova da mesma lista começou depois dela.
+  const logGen = useRef(0);
+  const devGen = useRef(0);
   const [newDev, setNewDev] = useState('');
   const [pending, setPending] = useState<Pending | null>(null);
   // Mensagem por seção, para aparecer perto do que a causou.
-  const [msg, setMsg] = useState<{ at: 'settings' | 'log' | 'developers'; text: string; error: boolean } | null>(null);
+  const [msg, setMsg] = useState<{ at: Section; text: string; error: boolean } | null>(null);
 
-  const say = (at: 'settings' | 'log' | 'developers', text: string, error = false) => setMsg({ at, text, error });
-  const fail = (at: 'settings' | 'log' | 'developers', e: unknown) => {
+  const say = (at: Section, text: string, error = false) => setMsg({ at, text, error });
+  const fail = (at: Section, e: unknown) => {
     say(at, adminErrorMessage(e), true);
     if (staleAfter(e)) onStale();
   };
+  const loadFailed = (at: Section, e: unknown) => {
+    setLoadError((l) => ({ ...l, [at]: adminErrorMessage(e) }));
+    if (staleAfter(e)) onStale();
+  };
+  const loaded = (at: Section) => setLoadError((l) => ({ ...l, [at]: null }));
 
   const loadSettings = async () => {
+    loaded('settings');
     try {
       setSettings((await api.admin.settings()).settings);
     } catch (e) {
-      fail('settings', e);
+      loadFailed('settings', e);
     }
   };
+  /** `more`: a página seguinte da lista mostrada. Se a lista foi relida no meio, a página antiga sai. */
   const loadLog = async (more = false) => {
+    const g = more ? logGen.current : ++logGen.current;
+    const before = more ? log?.at(-1)?.id : undefined;
+    loaded('log');
     setLogBusy(true);
     try {
-      const before = more ? log?.at(-1)?.id : undefined;
       const { entries } = await api.admin.log(before);
+      if (g !== logGen.current) return;
       setLog((prev) => (more && prev ? [...prev, ...entries] : entries));
       setLogMore(entries.length === ADMIN_LOG_PAGE);
     } catch (e) {
-      fail('log', e);
+      if (g === logGen.current) loadFailed('log', e);
+    } finally {
+      if (g === logGen.current) setLogBusy(false);
     }
-    setLogBusy(false);
   };
   const loadDevelopers = async () => {
+    const g = ++devGen.current;
+    loaded('developers');
     try {
-      setDevelopers((await api.admin.developers()).developers);
+      const { developers: list } = await api.admin.developers();
+      if (g === devGen.current) setDevelopers(list);
     } catch (e) {
-      fail('developers', e);
+      if (g === devGen.current) loadFailed('developers', e);
     }
   };
 
@@ -371,7 +394,6 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
   const saveSetting = (s: AdminSetting) => {
     const parsed = settingInput(drafts[s.key] ?? '', s);
     if ('error' in parsed) return say('settings', `${s.label}: ${parsed.error}`, true);
-    if (parsed.value === s.value && s.overridden) return say('settings', `${s.label} já está em ${s.value} ${s.unit}.`);
     ask(
       {
         id: `setting:${s.key}`,
@@ -404,7 +426,10 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
         id: developer ? 'developer:new' : `developer:${userId}`,
         label: developer ? `Dar o papel à conta ${shortId(userId)}` : userId === me.userId ? 'Tirar o seu próprio papel' : `Tirar o papel da conta ${shortId(userId)}`,
         run: async (totp) => {
-          setDevelopers((await api.admin.setDeveloper(userId, developer, totp)).developers);
+          const { developers: list } = await api.admin.setDeveloper(userId, developer, totp);
+          // A resposta da gravação é mais nova que qualquer leitura em andamento.
+          devGen.current++;
+          setDevelopers(list);
           if (developer) setNewDev('');
           // Sem o próprio papel, a área volta para a etapa de quem não é desenvolvedor.
           if (!developer && userId === me.userId) onStale();
@@ -428,6 +453,18 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
         {msg.text}
       </T>
     ) : null;
+  /** Erro de leitura da seção com nova tentativa; sem erro e sem dados, "Carregando…". */
+  const retry = (at: Section, load: () => Promise<void>, empty: boolean) =>
+    loadError[at] ? (
+      <>
+        <T variant="caption" color={t.danger}>
+          {loadError[at]}
+        </T>
+        <Button label="Tentar de novo" kind="secondary" icon="refresh" onPress={() => void load()} />
+      </>
+    ) : empty ? (
+      <T variant="caption">Carregando…</T>
+    ) : null;
   const labels = Object.fromEntries((settings ?? []).map((s) => [s.key, s.label]));
 
   return (
@@ -435,7 +472,7 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
       <Card style={{ gap: 12 }}>
         <T variant="title">Limites do servidor</T>
         <T variant="caption">Valem na próxima requisição, sem reiniciar a API. Os limites mínimo e máximo são fixos no código.</T>
-        {settings === null && msg?.at !== 'settings' ? <T variant="caption">Carregando…</T> : null}
+        {retry('settings', loadSettings, settings === null)}
         {settings?.map((s) => (
           <View key={s.key} style={[styles.item, { borderColor: t.border }]}>
             <View style={styles.itemHead}>
@@ -473,6 +510,7 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
 
       <Card style={{ gap: 12 }}>
         <T variant="title">Desenvolvedores</T>
+        {retry('developers', loadDevelopers, developers === null)}
         {developers?.map((d) => (
           <View key={d.userId} style={[styles.item, { borderColor: t.border }]}>
             <T selectable style={styles.mono}>
@@ -507,6 +545,7 @@ function Ready({ me, onStale }: { me: AdminMe; onStale: () => void }) {
 
       <Card style={{ gap: 10 }}>
         <T variant="title">Registro de mudanças</T>
+        {retry('log', () => loadLog(), log === null)}
         {log?.length === 0 ? <T variant="caption">Nenhuma mudança registrada.</T> : null}
         {log?.map((e) => {
           const line = logLine(e, labels);

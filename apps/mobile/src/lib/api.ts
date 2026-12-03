@@ -64,7 +64,10 @@ export class LocalSaveError extends Error {}
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-const UNREADABLE = 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL da API na área de desenvolvedor.';
+/** Onde ficam a URL da API e a IA própria. A entrada da área fica escondida, então a mensagem diz como abri-la. */
+const DEV_AREA = 'na área de desenvolvedor (toque 7 vezes na versão, em Ajustes > Sobre)';
+
+const UNREADABLE = `Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL da API ${DEV_AREA}.`;
 
 /** JSON válido sem o formato que a rota devolve. */
 const unreadableResponse = () => new ApiError(0, UNREADABLE);
@@ -113,7 +116,7 @@ async function send<T>(
     // O corpo pode chegar depois dos cabeçalhos: o timeout vale até terminar a leitura.
     data = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
   } catch {
-    throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL da API na área de desenvolvedor.`);
+    throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL da API ${DEV_AREA}.`);
   } finally {
     clearTimeout(timer);
   }
@@ -242,9 +245,9 @@ async function aiHeaders(baseUrl: string): Promise<Record<string, string>> {
   const ai = useSettings.getState().ai;
   if (!ai) return {};
   if (!secureUrl(baseUrl))
-    throw new AiKeyError(0, 'A chave de IA própria só é enviada por HTTPS. Use um servidor https:// ou volte para a IA do servidor na área de desenvolvedor.');
+    throw new AiKeyError(0, `A chave de IA própria só é enviada por HTTPS. Use um servidor https:// ou volte para a IA do servidor ${DEV_AREA}.`);
   const key = await readAiKey().catch(() => null);
-  if (!key) throw new AiKeyError(0, 'A chave de IA própria não está neste aparelho. Cadastre de novo na área de desenvolvedor ou volte para a IA do servidor.');
+  if (!key) throw new AiKeyError(0, `A chave de IA própria não está neste aparelho. Cadastre de novo ${DEV_AREA} ou volte para a IA do servidor.`);
   return { 'x-ai-provider': ai.provider, 'x-ai-model': ai.model, 'x-ai-key': key };
 }
 
