@@ -21,6 +21,8 @@ export interface GeocodeResult {
   lat: number;
   lon: number;
   category: string | null;
+  /** Distância, em metros, do ponto enviado na busca. */
+  distanceM?: number;
 }
 
 export class ApiError extends Error {

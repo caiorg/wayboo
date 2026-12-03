@@ -73,6 +73,7 @@ Ao planejar uma rota, a API manda dados de localização a serviços de terceiro
 | Busca (`PHOTON_URL`), feriados regionais | `photon.komoot.io` | Centro da célula geohash de cerca de 1,2 × 0,6 km da origem, no máximo uma vez por célula a cada 7 dias, só em fuso do Brasil. `REGIONAL_HOLIDAYS=off` desliga |
 | Busca (`PHOTON_URL`), `/geocode` | `photon.komoot.io` | O texto buscado e a posição do usuário com 2 casas decimais (cerca de 1 km). A busca com posição faz duas consultas em paralelo: uma restrita à região e outra ampla |
 | Busca (`PHOTON_URL`), `/reverse` | `photon.komoot.io` | A coordenada que o app envia |
+| Busca (`PHOTON_URL`), país do copiloto | `photon.komoot.io` | Centro da célula geohash de cerca de 4,9 × 4,9 km da origem, no máximo uma vez por célula a cada 24 h. Só quando o destino achado fica a mais de 100 km e nenhum resultado perto informa o país |
 
 Nenhum desses envios pede consentimento separado no app. A decisão de exigir opt-in para eles está em aberto.
 

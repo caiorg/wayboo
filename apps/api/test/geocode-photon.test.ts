@@ -1,7 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { approximateNumber, bestMatch, geocode, splitAddress, type GeocodeResult } from '../src/providers/geo-services';
+import {
+  approximateNumber,
+  bestMatch,
+  countryAt,
+  foreignForLocalQuery,
+  geocode,
+  splitAddress,
+  type GeocodeResult,
+} from '../src/providers/geo-services';
 
-type Props = { name?: string; street?: string; housenumber?: string; city?: string; osm_key?: string; osm_value?: string };
+type Props = {
+  name?: string;
+  street?: string;
+  housenumber?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  countrycode?: string;
+  osm_key?: string;
+  osm_value?: string;
+};
 const feature = (lon: number, lat: number, properties: Props) => ({ geometry: { coordinates: [lon, lat] }, properties });
 
 const UDI = { lat: -18.9186, lon: -48.2772 };
@@ -155,6 +173,22 @@ describe('geocode', () => {
     expect(r.slice(0, 5).map((x) => x.name)).toEqual(['A', 'B', 'C', 'D', 'E']);
   });
 
+  it('com ponto, traz a distância e põe o país na legenda só de quem está longe', async () => {
+    const udi = feature(-48.28, -18.92, { name: 'Center Shopping', city: 'Uberlândia', country: 'Brasil', countrycode: 'br' });
+    const us = feature(-97.74, 30.27, { name: 'Sky Corporate', city: 'Austin', state: 'Texas', country: 'United States', countrycode: 'us' });
+    photon((p) => ({ features: p.has('bbox') ? [udi] : [us] }));
+    const r = await geocode('shopping l', UDI);
+    expect(r[0]).toMatchObject({ name: 'Center Shopping', label: 'Uberlândia', countryCode: 'BR' });
+    expect(r[0]!.distanceM).toBeLessThan(1000);
+    expect(r[1]).toMatchObject({ label: 'Austin · Texas · United States', countryCode: 'US' });
+    expect(r[1]!.distanceM).toBeGreaterThan(7_000_000);
+  });
+
+  it('sem ponto, não traz distância', async () => {
+    photon(() => ({ features: [poa] }));
+    expect((await geocode('rodoviaria m'))[0]).not.toHaveProperty('distanceM');
+  });
+
   it('não refaz a busca quando a rua já veio, mesmo sem o número', async () => {
     const street = feature(-48.28, -18.92, { name: 'Rua 7 de Setembro', city: 'Uberlândia', osm_key: 'highway' });
     const fn = photon(() => ({ features: [street] }));
@@ -223,5 +257,55 @@ describe('approximateNumber', () => {
   it('lê o aviso do fallback e ignora o resto', () => {
     expect(approximateNumber(r('nº 300 aproximado · Uberlândia'))).toBe('nº 300 aproximado');
     expect(approximateNumber(r('Uberlândia'))).toBeNull();
+  });
+});
+
+describe('foreignForLocalQuery', () => {
+  const sky: GeocodeResult = {
+    name: 'Sky Corporate',
+    label: 'Austin · Texas · United States',
+    lat: 30.27,
+    lon: -97.74,
+    category: 'building:commercial',
+    countryCode: 'US',
+  };
+
+  it('pedido só com o nome do lugar e destino em outro país', () => {
+    expect(foreignForLocalQuery('Sky Corporate', sky, 'BR')).toBe(true);
+  });
+
+  it('pedido que cita a cidade ou o país do destino passa', () => {
+    expect(foreignForLocalQuery('Sky Corporate Austin', sky, 'BR')).toBe(false);
+    expect(foreignForLocalQuery('Sky Corporate Texas', sky, 'BR')).toBe(false);
+  });
+
+  it('destino no mesmo país passa, mesmo longe', () => {
+    expect(foreignForLocalQuery('Sky Corporate', { ...sky, countryCode: 'BR' }, 'BR')).toBe(false);
+  });
+
+  it('cidade ou país pedido pelo nome passa', () => {
+    const ba: GeocodeResult = { ...sky, name: 'Buenos Aires', label: 'Argentina', category: 'place:city', countryCode: 'AR' };
+    expect(foreignForLocalQuery('Buenos Aires', ba, 'BR')).toBe(false);
+  });
+
+  it('sem o país de origem ou do destino, passa', () => {
+    expect(foreignForLocalQuery('Sky Corporate', sky, null)).toBe(false);
+    expect(foreignForLocalQuery('Sky Corporate', { ...sky, countryCode: undefined }, 'BR')).toBe(false);
+  });
+});
+
+describe('countryAt', () => {
+  it('lê o país pelo reverse e guarda por célula', async () => {
+    const fn = photon(() => ({ features: [feature(-48.28, -18.92, { name: 'Uberlândia', countrycode: 'br' })] }));
+    expect(await countryAt(UDI)).toBe('BR');
+    expect(await countryAt({ lat: UDI.lat + 0.01, lon: UDI.lon })).toBe('BR');
+    expect(fn).toHaveBeenCalledTimes(1);
+    // Só o centro da célula sai para o Photon, não o ponto do usuário.
+    expect(urls(fn)[0]!.get('lat')).not.toBe(UDI.lat.toFixed(6));
+  });
+
+  it('com o Photon fora, devolve null', async () => {
+    photon(() => new Error());
+    expect(await countryAt({ lat: 10, lon: 10 })).toBeNull();
   });
 });

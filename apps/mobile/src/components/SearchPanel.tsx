@@ -1,4 +1,4 @@
-import type { LatLon } from '@wayboo/core';
+import { formatDistancePtBR, NEARBY_M, type LatLon } from '@wayboo/core';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -96,6 +96,8 @@ export function SearchPanel({
   };
 
   const showList = open && q.trim().length >= 3;
+  // Nada perto: o Enter não escolhe um lugar a milhares de km; vai ao copiloto, que diz que não achou.
+  const noneNear = results.length > 0 && results.every((r) => r.distanceM !== undefined && r.distanceM > NEARBY_M);
   const showHint = open && !showList;
   const maxHeight = listMaxHeight(height, keyboardTop, listTop, insets.bottom);
 
@@ -119,7 +121,7 @@ export function SearchPanel({
           value={q}
           onChangeText={setQ}
           onFocus={() => onOpenChange(true)}
-          onSubmitEditing={() => (results[0] && !NATURAL.test(q) ? pick(results[0]) : ask())}
+          onSubmitEditing={() => (results[0] && !noneNear && !NATURAL.test(q) ? pick(results[0]) : ask())}
           placeholder="Para onde?"
           placeholderTextColor={t.textMuted}
           returnKeyType="search"
@@ -173,6 +175,11 @@ export function SearchPanel({
               </T>
             </View>
           </Pressable>
+          {noneNear ? (
+            <T variant="caption" style={styles.section}>
+              Nada encontrado perto de você
+            </T>
+          ) : null}
           {results.map((r, i) => (
             <Pressable
               key={`${r.lat},${r.lon},${i}`}
@@ -184,9 +191,9 @@ export function SearchPanel({
               </View>
               <View style={{ flex: 1 }}>
                 <T numberOfLines={1}>{r.name}</T>
-                {r.label ? (
+                {r.label || r.distanceM !== undefined ? (
                   <T variant="caption" numberOfLines={1}>
-                    {r.label}
+                    {[r.distanceM !== undefined ? formatDistancePtBR(r.distanceM) : null, r.label].filter(Boolean).join(' · ')}
                   </T>
                 ) : null}
               </View>
@@ -206,5 +213,6 @@ const styles = StyleSheet.create({
   listScroll: { borderTopWidth: StyleSheet.hairlineWidth, flexGrow: 0 },
   listContent: { paddingVertical: 6 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  section: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2 },
   badge: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
 });

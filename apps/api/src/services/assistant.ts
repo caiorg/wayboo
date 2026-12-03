@@ -5,11 +5,13 @@ import {
   cumulativeDistances,
   DAY_TYPE_LABEL,
   distanceToPolyline,
+  formatDistancePtBR,
   formatDurationPtBR,
   geohashCenter,
   haversine,
   localTime,
   matchPlace,
+  NEARBY_M,
   PLACE_KIND_LABEL,
   predictTrips,
   tradeoffs,
@@ -24,7 +26,16 @@ import { parseIntent } from '../ai/planner';
 import type { LlmProvider } from '../ai/providers';
 import { config } from '../config';
 import { db, getPlaces, getPrefs, getRoutineRoutes, getRoutines, saveRoutineRoutes, statsByPrefix } from '../db';
-import { approximateNumber, bestMatch, currentWeather, geocode, STOP_QUERY, type BBox } from '../providers/geo-services';
+import {
+  approximateNumber,
+  bestMatch,
+  countryAt,
+  currentWeather,
+  foreignForLocalQuery,
+  geocode,
+  STOP_QUERY,
+  type BBox,
+} from '../providers/geo-services';
 import { regionAt, regionalCalendar } from '../holidays';
 import { valhalla } from '../providers/routing';
 import { evaluatePlan, knownPlace, plan } from './planning';
@@ -69,13 +80,19 @@ export async function assistant(
     destination = { lat: place.lat, lon: place.lon };
     destinationName = place.name ?? PLACE_KIND_LABEL[place.kind];
   } else if (intent.destinationQuery) {
-    const hit = bestMatch(
-      intent.destinationQuery,
-      // 10 deixa até 5 resultados da busca ampla depois dos 5 da região, para um destino distante ainda concorrer.
-      await geocode(intent.destinationQuery, origin, undefined, 10),
-      origin,
-    );
+    // 10 deixa até 5 resultados da busca ampla depois dos 5 da região, para um destino distante ainda concorrer.
+    const results = await geocode(intent.destinationQuery, origin, undefined, 10);
+    const hit = bestMatch(intent.destinationQuery, results, origin);
     if (!hit) return fail(`Não encontrei "${intent.destinationQuery}".`);
+    if (hit.distanceM !== undefined && hit.distanceM > NEARBY_M) {
+      // O país de um resultado perto evita o reverse; só sem nenhum a busca consulta o Photon de novo.
+      const home = results.find((r) => r.distanceM !== undefined && r.distanceM <= NEARBY_M && r.countryCode)?.countryCode;
+      if (foreignForLocalQuery(intent.destinationQuery, hit, home ?? (await countryAt(origin)))) {
+        return fail(
+          `Não encontrei "${intent.destinationQuery}" perto de você. O lugar com esse nome fica a ${formatDistancePtBR(hit.distanceM)}${hit.label ? `, em ${hit.label.replaceAll(' · ', ', ')}` : ''}. Se for esse, peça de novo com a cidade ou o país.`,
+        );
+      }
+    }
     destination = { lat: hit.lat, lon: hit.lon };
     // Rua sem o número buscado: o nome avisa, para a mensagem não prometer a porta.
     const approx = approximateNumber(hit);
