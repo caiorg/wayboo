@@ -49,7 +49,9 @@ Com o opt-in, a cada envio de amostras (a cada 15 s durante a viagem) a API mede
 
 No ETA, um trecho usa essas medidas só se pelo menos `LIVE_TRAFFIC_MIN_USERS` usuários distintos (padrão 3) passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. A medida de quem pede também fica fora da média. Abaixo do mínimo, a medida não afeta a resposta de ninguém. Cada usuário conta uma vez, e o `user_id` só serve para essa contagem. A API nunca o devolve, e a resposta mostra só o tempo previsto e o fator "Trânsito agora", que também vai para o provedor de IA do copiloto, se houver um configurado. Com o mínimo atingido, o ETA usa a média das medidas. O peso de cada uma cai pela metade a cada 5 minutos.
 
-O mínimo conta contas, não pessoas. Quem cria várias contas com opt-in e envia rastros falsos pode completar o mínimo sozinho e inferir a medida de outra pessoa, ou deixar um trecho com ETA mais lento. A API ainda não exige histórico da conta para que ela entre na contagem.
+O mínimo aceita 2 ou mais. A API recusa 1 ao subir: como a medida de quem pede fica fora, 1 mostraria a medida de uma única pessoa. Com 2, quem pede lê a média de duas pessoas, então baixar de 3 só serve em servidor de teste.
+
+O mínimo conta contas, não pessoas. Quem cria várias contas com opt-in e envia rastros falsos pode completar o mínimo sozinho e inferir a medida de outra pessoa, ou deixar um trecho com ETA mais lento. O `bun run simulate-live` faz isso de propósito, para testar a camada ao vivo (ver [`docs/self-host.md`](self-host.md#trânsito-ao-vivo-simulado)). A API ainda não exige histórico da conta para que ela entre na contagem.
 
 ## O que vai para serviços externos
 

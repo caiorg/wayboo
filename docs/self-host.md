@@ -245,3 +245,23 @@ railway up --service api --detach
 ```
 
 O build `preview` do app lê a URL da API da variável `EXPO_PUBLIC_API_URL` do ambiente `preview` do EAS.
+
+### Trânsito ao vivo simulado
+
+A camada ao vivo só aparece com `LIVE_TRAFFIC_MIN_USERS` usuários (padrão 3) no mesmo trecho nos últimos 15 minutos. Para vê-la sem gente dirigindo, rode na raiz:
+
+```bash
+bun run simulate-live --api <url da API> --from -23.5665,-46.6930 --to -23.5614,-46.6559 --users 3 --minutes 15
+```
+
+O script registra `--users` aparelhos novos, liga o opt-in de cada um e manda, a cada 15 segundos, amostras de GPS de quem percorre o trecho a `--slowdown` vezes o tempo do roteador (padrão 2,5). A primeira volta começa até 14 minutos no passado, então a linha vermelha e o chip `Agora +X min` aparecem no primeiro envio para quem planeja uma rota pelo trecho. Use um trecho de poucos quilômetros: num trecho que leva mais de 15 minutos por volta, o começo sai da janela antes do fim. O script nunca encerra as viagens, porque encerrar somaria a duração ao agregado, que não guarda quem contribuiu.
+
+Os tokens dos usuários criados ficam em `apps/api/.simulate-live.json` (`--state` muda o caminho). Para apagar os usuários, as viagens, as amostras e as medidas ao vivo deles:
+
+```bash
+bun run simulate-live --cleanup
+```
+
+O `--cleanup` usa `DELETE /me`, então fica no banco só o id de cada usuário apagado em `deleted_users`, que impede a API de reaproveitar o id.
+
+Com `--users 2`, o servidor precisa de `LIVE_TRAFFIC_MIN_USERS=2`. Baixar o mínimo só serve num servidor de teste sem usuários reais: com 2, quem pede a rota lê a média da medida de duas pessoas (ver [`docs/privacidade.md`](privacidade.md#trânsito-ao-vivo)). O script recusa `--users 1`, porque a API nunca publica um trecho com um só usuário.

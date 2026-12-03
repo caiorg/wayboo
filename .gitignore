@@ -12,6 +12,8 @@ android/
 *.db-shm
 .env
 .env.local
+# Tokens dos usuários sintéticos de `bun run simulate-live`.
+.simulate-live.json
 .DS_Store
 *.tsbuildinfo
 expo-env.d.ts
