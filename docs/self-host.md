@@ -294,10 +294,14 @@ O limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora) conta po
 
 Para conferir, registre aparelhos de duas redes diferentes e veja que só uma delas recebe 429 ao estourar o limite. Um `X-Real-IP` ou `X-Forwarded-For` forjado na requisição não troca o balde.
 
-Para publicar a versão local, rode na raiz:
+O serviço está ligado ao repositório `caiorg/wayboo`, branch `main`. Cada merge faz deploy sozinho quando muda algum arquivo destes caminhos (watch paths do serviço): `apps/api/**`, `packages/core/**`, `package.json`, `bun.lock`, `bunfig.toml`, `apps/mobile/package.json` e `.dockerignore`. Os dois últimos entram porque o Dockerfile os copia. Mudança só no app não gera deploy.
+
+Para publicar uma versão local sem passar pela `main`, rode na raiz:
 
 ```bash
 railway up --service api --detach
 ```
+
+O próximo merge que tocar nos caminhos acima substitui esse deploy.
 
 O build `preview` do app lê a URL da API da variável `EXPO_PUBLIC_API_URL` do ambiente `preview` do EAS.
