@@ -25,7 +25,8 @@ import {
  *       → trecho × tipo de dia em qualquer horário (usuário, depois crowd)
  *         → trecho no outro dia de fim de semana, com peso menor (só sábado e domingo)
  *           → padrão geral do usuário naquele tipo de dia e horário
- *             → 0 (confia no roteador)
+ *             → padrão geral de todos os usuários naquele tipo de dia e horário
+ *               → 0 (confia no roteador)
  *
  * Cada nível encolhe em direção ao de baixo quando tem poucas observações.
  * Dia útil nunca entra no fim de semana nem o contrário: sem viagens de domingo, o domingo
@@ -125,16 +126,22 @@ function dayStat(map: StatsMap, seg: string, d: DayType, now: number) {
   );
 }
 
-function globalPrior(user: StatsMap, d: DayType, bin: number, now: number): Shrunk {
-  const pooled = pool(
+/** Padrão geral (`g|dia|faixa`) do mapa, com as faixas vizinhas pesando metade. */
+function globalStat(map: StatsMap, d: DayType, bin: number, now: number) {
+  return pool(
     [
-      { s: user.get(statKey.global(d, bin)), weight: 1 },
-      { s: user.get(statKey.global(d, (bin + 1) % BINS_PER_DAY)), weight: 0.5 },
-      { s: user.get(statKey.global(d, (bin - 1 + BINS_PER_DAY) % BINS_PER_DAY)), weight: 0.5 },
+      { s: map.get(statKey.global(d, bin)), weight: 1 },
+      { s: map.get(statKey.global(d, (bin + 1) % BINS_PER_DAY)), weight: 0.5 },
+      { s: map.get(statKey.global(d, (bin - 1 + BINS_PER_DAY) % BINS_PER_DAY)), weight: 0.5 },
     ],
     now,
   );
-  return shrink(pooled, ROOT, 6, now);
+}
+
+/** Padrão do usuário encolhido rumo ao padrão coletivo, que encolhe rumo a `ROOT`. Dá o ETA de quem ainda não tem histórico. */
+function globalPrior(user: StatsMap, crowd: StatsMap, d: DayType, bin: number, now: number): Shrunk {
+  const crowdG = shrink(globalStat(crowd, d, bin, now), ROOT, 6, now);
+  return shrink(globalStat(user, d, bin, now), crowdG, 6, now);
 }
 
 export function estimateSegment(
@@ -145,7 +152,7 @@ export function estimateSegment(
   crowd: StatsMap,
   now: number,
 ): SegmentEstimate {
-  const g = globalPrior(user, d, bin, now);
+  const g = globalPrior(user, crowd, d, bin, now);
   const sib = WEEKEND_SIBLING[d];
   const sibling = sib
     ? shrink(
@@ -352,6 +359,7 @@ export function learnFromTrip(input: LearnInput): LearnResult {
     }
     const kg = statKey.global(lt.dayType, lt.bin);
     user.set(kg, observe(getU(kg), x, now, weight));
+    crowd.set(kg, observe(getC(kg), x, crowdTime(now), weight));
     learned++;
 
     const expected = before.segmentDurationsS[o.index] ?? seg.baseDurationS;
