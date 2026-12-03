@@ -67,6 +67,24 @@ function totpNow(secret: string): string {
   return hotp(base32Decode(secret), totpStep(Date.now()));
 }
 
+describe('LIVE_TRAFFIC_MIN_USERS', () => {
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+  // Os limites da env são os do ajuste: acima do teto, a API não sobe, em vez de reduzir o mínimo em silêncio.
+  it.each(['1', '101'])('recusa %s ao subir', async (v) => {
+    vi.stubEnv('LIVE_TRAFFIC_MIN_USERS', v);
+    vi.resetModules();
+    await expect(import('../src/config')).rejects.toThrow(/LIVE_TRAFFIC_MIN_USERS/);
+  });
+  it('aceita 100', async () => {
+    vi.stubEnv('LIVE_TRAFFIC_MIN_USERS', '100');
+    vi.resetModules();
+    expect((await import('../src/config')).config.liveTrafficMinUsers).toBe(100);
+  });
+});
+
 describe('área de desenvolvedor', () => {
   let dev: User;
   let secret: string;

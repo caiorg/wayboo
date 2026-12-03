@@ -537,11 +537,14 @@ const USER_TABLES: { table: string; where: string; columns?: string; anonymize?:
   // O registro de mudanças fica para a auditoria, sem o id de quem apagou.
   {
     table: 'admin_log',
-    where: 'actor = ?1 OR target = ?1',
-    anonymize: `UPDATE admin_log SET actor = CASE WHEN actor = ?1 THEN '${CROWD}' ELSE actor END,
-      target = CASE WHEN target = ?1 THEN '${CROWD}' ELSE target END WHERE actor = ?1 OR target = ?1`,
+    where: 'actor = ? OR target = ?',
+    anonymize: `UPDATE admin_log SET actor = CASE WHEN actor = ? THEN '${CROWD}' ELSE actor END,
+      target = CASE WHEN target = ? THEN '${CROWD}' ELSE target END WHERE actor = ? OR target = ?`,
   },
 ];
+
+/** O id do usuário em cada `?` da consulta. Sem `?1`: parâmetro numerado não funciona em todo Node 24 do `node:sqlite`. */
+const userParams = (sql: string, userId: string) => Array<string>((sql.match(/\?/g) ?? []).length).fill(userId);
 
 export interface UserDataExport {
   userId: string;
@@ -551,7 +554,7 @@ export interface UserDataExport {
 
 export function exportUserData(userId: string): UserDataExport {
   const tables: Record<string, Row[]> = {};
-  for (const t of USER_TABLES) tables[t.table] = db.prepare(`SELECT ${t.columns ?? '*'} FROM ${t.table} WHERE ${t.where}`).all(userId) as Row[];
+  for (const t of USER_TABLES) tables[t.table] = db.prepare(`SELECT ${t.columns ?? '*'} FROM ${t.table} WHERE ${t.where}`).all(...userParams(t.where, userId)) as Row[];
   return { userId, exportedAt: new Date().toISOString(), tables };
 }
 
@@ -567,7 +570,7 @@ export function deleteUserData(userId: string): Record<string, number> {
     for (const t of USER_TABLES) {
       const sql =
         t.anonymize ?? (t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`);
-      deleted[t.table] = Number(db.prepare(sql).run(userId).changes);
+      deleted[t.table] = Number(db.prepare(sql).run(...userParams(sql, userId)).changes);
     }
     // Quem recebeu o papel deste usuário continua desenvolvedor, sem o id de quem deu.
     db.prepare(`UPDATE developers SET granted_by = '${CROWD}' WHERE granted_by = ?`).run(userId);
