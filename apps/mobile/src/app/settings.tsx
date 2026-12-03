@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { AboutCard } from '@/components/AboutCard';
 import { OfflineMapsCard } from '@/components/OfflineMapsCard';
 import { Button, Card, Chip, T } from '@/components/ui';
 import { aiKeyInBrowser, clearAi, hasAiKey, saveAi } from '@/lib/aiKey';
@@ -422,6 +423,8 @@ export default function SettingsScreen() {
           bun run seed --user {userId}
         </T>
       </Card>
+
+      <AboutCard />
 
       <T variant="caption" style={{ textAlign: 'center' }}>
         Mapas © OpenStreetMap e OpenFreeMap · Rotas Valhalla · Busca Photon · Clima Open-Meteo
