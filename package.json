@@ -10,7 +10,8 @@
     "typecheck": "bun run --filter \"*\" typecheck",
     "api": "bun run --cwd apps/api dev",
     "web": "bun run --cwd apps/mobile web",
-    "seed": "bun run --cwd apps/api seed"
+    "seed": "bun run --cwd apps/api seed",
+    "simulate-live": "bun run --cwd apps/api simulate-live"
   },
   "license": "AGPL-3.0-only",
   "repository": {
