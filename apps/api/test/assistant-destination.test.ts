@@ -70,6 +70,17 @@ describe('assistente com destino longe', () => {
     expect(geocode).toHaveBeenCalledWith('Sky Corporate, Pune', UDI, undefined, 10);
   });
 
+  it.each([
+    ['me leva pro Ibirapuera, chegar às 18h', 'Ibirapuera'],
+    ['me leva pro Ibirapuera, sair às 7h', 'Ibirapuera'],
+    ['me leva pra Rua Augusta, 1500', 'Rua Augusta, 1500'],
+    ['me leva pro Ibirapuera, sem pedágio', 'Ibirapuera'],
+  ])('heurística separa a condição depois da vírgula: %s', async (text, query) => {
+    geocode.mockResolvedValue([]);
+    await ask(text);
+    expect(geocode).toHaveBeenCalledWith(query, UDI, undefined, 10);
+  });
+
   it('destino longe no mesmo país segue para a rota', async () => {
     geocode.mockResolvedValue([{ ...pune, label: 'Guarulhos · São Paulo · Brasil', countryCode: 'BR', distanceM: 500_000 }]);
     await expect(ask('me leva pro Sky Corporate')).rejects.toThrow('planejou');
