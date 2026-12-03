@@ -12,14 +12,20 @@ const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle:
 /** Semente em grupos de 4, mais fácil de conferir ao digitar no autenticador. */
 const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(' ') ?? secret;
 
-/** Servidor e identidade atuais. Resposta que chega depois de trocar qualquer um dos dois não vale. */
-const session = () => `${normalizeApiUrl(useSettings.getState().apiUrl)} ${useSettings.getState().userId}`;
+/**
+ * Conta as trocas de servidor ou de identidade. Um contador, e não a comparação de URL e id: ir de A para B e voltar
+ * para A no meio da chamada também invalida a resposta.
+ */
+let sessionEpoch = 0;
+useSettings.subscribe((now, prev) => {
+  if (normalizeApiUrl(now.apiUrl) !== normalizeApiUrl(prev.apiUrl) || now.userId !== prev.userId) sessionEpoch++;
+});
 
-/** Roda `fn` com o resultado só se a sessão ainda é a do início da chamada. */
+/** Roda `fn` com o resultado só se não houve troca de servidor ou de identidade desde o início da chamada. */
 async function inSession<T>(call: Promise<T>, fn: (r: T) => void): Promise<void> {
-  const started = session();
+  const started = sessionEpoch;
   const r = await call;
-  if (session() === started) fn(r);
+  if (sessionEpoch === started) fn(r);
 }
 
 /**
