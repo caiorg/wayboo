@@ -45,6 +45,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false, title: 'Mapa' }} />
         <Stack.Screen name="insights" options={{ title: 'Aprendizado' }} />
         <Stack.Screen name="settings" options={{ title: 'Ajustes' }} />
+        <Stack.Screen name="developer" options={{ title: 'Desenvolvedor' }} />
       </Stack>
     </SafeAreaProvider>
   );

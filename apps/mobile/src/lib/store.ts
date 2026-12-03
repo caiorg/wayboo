@@ -219,6 +219,8 @@ interface Settings {
   avoidHighways: boolean;
   /** `null`: a IA do servidor. */
   ai: AiChoice | null;
+  /** Área de desenvolvedor visível em Ajustes; liga com 7 toques na versão (`devMode.ts`). */
+  devMode: boolean;
   /**
    * Os ajustes já passaram pela limpeza da URL padrão gravada por versões anteriores. Um campo, e não
    * `version` do persist: um build anterior descarta ajustes de versão desconhecida e troca a identidade.
@@ -252,6 +254,7 @@ export const useSettings = create<Settings>()(
       avoidTolls: false,
       avoidHighways: false,
       ai: null,
+      devMode: false,
       apiUrlMigrated: true,
       set: (patch) => set(patch),
       setCredential: (apiUrl, credential) =>

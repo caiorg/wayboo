@@ -165,7 +165,7 @@ Se outro proxy já termina o TLS, deixe `GATEWAY_ADDRESS=:80` e publique o gatew
 ## O que ainda chama serviço externo
 
 - Clima: a API consulta o Open-Meteo (`OPEN_METEO_URL`). Sem acesso, o ETA segue sem o fator clima.
-- IA: só se o `.env` configurar um provedor remoto, ou se o usuário cadastrar a própria chave em Ajustes (o app a manda nos cabeçalhos `x-ai-*`). Nesse caso, a API repassa a chave ao provedor escolhido sem gravá-la (ver `docs/privacidade.md`). `AI_PROVIDER=ollama` com um Ollama na rede local mantém tudo dentro.
+- IA: só se o `.env` configurar um provedor remoto, ou se o usuário cadastrar a própria chave na área de desenvolvedor do app (o app a manda nos cabeçalhos `x-ai-*`). Nesse caso, a API repassa a chave ao provedor escolhido sem gravá-la (ver `docs/privacidade.md`). `AI_PROVIDER=ollama` com um Ollama na rede local mantém tudo dentro.
 - Preparo: extrato (Geofabrik ou a URL configurada), dados auxiliares do Planetiler, índice do Photon, estilos, fontes e sprites do OpenFreeMap e a tabela de velocidades padrão do Valhalla. Tudo isso é baixado uma vez e fica nos volumes.
 
 O índice do Photon não se atualiza sozinho (`UPDATE_STRATEGY=DISABLED`), porque a atualização baixaria o índice de novo de um espelho externo. Para atualizar, apague o volume e suba de novo:
@@ -206,11 +206,19 @@ docker compose rm -sf photon && docker volume rm wayboo_photon && docker compose
 
 Os limites do servidor mudam pelo app, sem editar o `.env` nem reiniciar. Só contas com o papel de desenvolvedor veem e mudam esses limites, e toda mudança pede um código TOTP de um autenticador (Google Authenticator, 1Password, Aegis e outros). O papel fica no banco, na tabela `developers`. Não há variável de ambiente para ele.
 
+### Modo desenvolvedor no app
+
+Toque 7 vezes seguidas na versão em Ajustes > Sobre. O app liga o modo desenvolvedor, guarda a escolha no aparelho e mostra o cartão "Área de desenvolvedor" em Ajustes. O botão "Desligar modo desenvolvedor", dentro da área, esconde o cartão de novo.
+
+A área reúne os ajustes locais que só servem a quem desenvolve: URL da API, IA do servidor ou chave própria, detalhes do EAS Update (runtime, canal, id e data do update) e o identificador do aparelho. Qualquer pessoa que ligar o modo vê esses ajustes. Tema, privacidade, exportar e apagar dados, aparelhos, versão e o botão de atualização continuam em Ajustes para todos.
+
+Os limites do servidor, o registro e os papéis aparecem só para contas com o papel e o autenticador confirmado. As outras contas veem a ativação, quando há código pendente, ou o próprio id para pedir o papel a um desenvolvedor.
+
 ### Primeira ativação
 
 1. Suba a API. Sem nenhum desenvolvedor no banco, ela escreve no log, em nível `warn`, uma linha com o código de ativação, no formato `XXXX-XXXX-XXXX-XXXX`. Para ver: `docker compose logs api | grep "Código de ativação"`, ou os logs do serviço no Railway.
-2. No app, toque 7 vezes na versão em Ajustes > Sobre para abrir a área de desenvolvedor e digite o código. A conta do aparelho vira desenvolvedora.
-3. O app mostra o QR do TOTP. Cadastre no autenticador e digite o código de 6 dígitos para confirmar. Até confirmar, a conta tem o papel, mas não muda nada, e o app pode pedir outro QR.
+2. No app, ligue o modo desenvolvedor, abra a área de desenvolvedor e digite o código em "Papel de desenvolvedor". A conta do aparelho vira desenvolvedora.
+3. O app mostra o QR do TOTP e a semente em grupos de 4 caracteres. No mesmo celular do app, "Abrir no app autenticador" passa a URL `otpauth://` ao autenticador instalado; a semente também pode ser copiada com um toque longo e digitada à mão. Digite o código de 6 dígitos para confirmar. Até confirmar, a conta tem o papel, mas não muda nada, e "Gerar outro QR" troca a semente.
 
 O código vale uma vez: a API o apaga do banco na mesma transação que cria o papel. O banco guarda só o hash. Cada subida da API gera outro código e invalida o anterior, então um código antigo copiado do log não serve. Com algum desenvolvedor cadastrado, a API não gera código. Esse código é o único segredo que a API escreve no log. A semente do TOTP sai só na resposta do cadastro, para o QR, e nunca vai para o log nem para `GET /me/export`.
 
@@ -225,7 +233,9 @@ O valor gravado vale na próxima requisição. O app mostra o valor efetivo, o p
 
 ### Papéis e registro
 
-Um desenvolvedor dá ou tira o papel de outra conta pelo id dela, que a área de desenvolvedor do outro aparelho mostra. Quem recebe o papel cadastra o próprio autenticador antes de mudar qualquer coisa. A API não tira o papel do último desenvolvedor (409).
+Um desenvolvedor dá ou tira o papel de outra conta pelo id dela, que a área de desenvolvedor do outro aparelho mostra. Quem recebe o papel abre a área, toca em "Mostrar QR do autenticador" e cadastra o próprio autenticador antes de mudar qualquer coisa. A API não tira o papel do último desenvolvedor (409).
+
+No app, cada mudança de limite ou de papel abre um campo para o código do autenticador no próprio item. O app confere antes de enviar se o valor é inteiro e está dentro dos limites, e se o código tem 6 dígitos. Para 429, mostra quanto falta esperar a partir do `Retry-After`.
 
 Cada mudança de limite ou de papel grava em `admin_log` a conta, a data, o valor antigo e o novo. O registro aparece na área de desenvolvedor.
 

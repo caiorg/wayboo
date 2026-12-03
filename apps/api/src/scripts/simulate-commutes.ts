@@ -19,7 +19,7 @@ const { values } = parseArgs({
     tz: { type: 'string', default: 'America/Sao_Paulo' },
   },
 });
-if (!values.user) throw new Error('Informe --user <uuid> (o mesmo id que o app mostra em Ajustes).');
+if (!values.user) throw new Error('Informe --user <uuid> (o mesmo id que o app mostra na área de desenvolvedor).');
 const userId = values.user;
 const tz = values.tz!;
 const parse = (s: string) => {
