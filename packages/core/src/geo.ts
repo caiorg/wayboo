@@ -1,6 +1,9 @@
 /** Coordenada no formato GeoJSON: [lon, lat]. */
 export type Coord = [number, number];
 
+/** Raio, em metros, do que conta como "perto de você" na busca e no copiloto. */
+export const NEARBY_M = 100_000;
+
 const R = 6371008.8;
 const RAD = Math.PI / 180;
 

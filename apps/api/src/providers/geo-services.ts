@@ -1,4 +1,4 @@
-import { geohash, haversine, type StopCategory, type WeatherNow } from '@wayboo/core';
+import { geohash, geohashCenter, haversine, NEARBY_M, type LatLon, type StopCategory, type WeatherNow } from '@wayboo/core';
 import { config } from '../config';
 import { fetchJson, ttlCache } from './http';
 
@@ -10,6 +10,12 @@ export interface GeocodeResult {
   lat: number;
   lon: number;
   category: string | null;
+  /** Distância, em metros, do ponto da busca. Só vem quando a busca tem ponto. */
+  distanceM?: number;
+  /** Código ISO do país em maiúsculas ("BR"), quando o Photon informa. */
+  countryCode?: string;
+  /** Bairro, cidade, estado e país: o copiloto confere se o pedido citou onde o lugar fica. */
+  area?: string[];
 }
 
 interface PhotonFeature {
@@ -21,6 +27,8 @@ interface PhotonFeature {
     district?: string;
     city?: string;
     state?: string;
+    country?: string;
+    countrycode?: string;
     osm_key?: string;
     osm_value?: string;
     type?: string;
@@ -29,11 +37,16 @@ interface PhotonFeature {
 
 const geocodeCache = ttlCache<PhotonFeature[]>(10 * 60_000);
 
-/** Endereço de rua ou do prédio, ou o nome do lugar, com cidade e estado. */
-function toResult(f: PhotonFeature, housenumber?: string): GeocodeResult {
+/**
+ * Endereço de rua ou do prédio, ou o nome do lugar, com cidade e estado. Com ponto de busca, traz a distância;
+ * longe dele, a legenda leva o país, para "Sky Corporate" nos EUA não parecer um prédio da cidade.
+ */
+function toResult(f: PhotonFeature, housenumber?: string, near?: LatLon): GeocodeResult {
   const p = f.properties;
   const street = [p.street, p.housenumber].filter(Boolean).join(', ');
-  const place = [p.district, p.city, p.state];
+  const area = [p.district, p.city, p.state, p.country].filter((v): v is string => typeof v === 'string' && v !== '');
+  const distanceM = near ? Math.round(haversine([near.lon, near.lat], f.geometry.coordinates)) : undefined;
+  const place = [p.district, p.city, p.state, distanceM !== undefined && distanceM > NEARBY_M ? p.country : null];
   // Busca por endereço com o número achado: o endereço vira o nome e o prédio vai para a legenda.
   const exact = housenumber !== undefined && p.street && p.housenumber === housenumber;
   const name = exact ? street : p.name || street || p.city || 'Local';
@@ -46,6 +59,10 @@ function toResult(f: PhotonFeature, housenumber?: string): GeocodeResult {
     lat: f.geometry.coordinates[1],
     lon: f.geometry.coordinates[0],
     category: p.osm_key && p.osm_value ? `${p.osm_key}:${p.osm_value}` : null,
+    ...(distanceM !== undefined && { distanceM }),
+    // O Photon não tem contrato: país fora do formato vira desconhecido em vez de derrubar a busca.
+    ...(typeof p.countrycode === 'string' && /^[a-z]{2}$/i.test(p.countrycode) && { countryCode: p.countrycode.toUpperCase() }),
+    ...(area.length && { area }),
   };
 }
 
@@ -198,12 +215,12 @@ export async function geocode(
     const street = await search(address.street, limit, near, osmTag, bbox).catch(() => []);
     if (street.length) {
       return street.map((f) => {
-        const r = toResult(f);
+        const r = toResult(f, undefined, near);
         return { ...r, label: [approxNote(address.housenumber), r.label].filter(Boolean).join(' · ') };
       });
     }
   }
-  return features.map((f) => toResult(f, address?.housenumber));
+  return features.map((f) => toResult(f, address?.housenumber, near));
 }
 
 const approxNote = (housenumber: string) => `nº ${housenumber} aproximado`;
@@ -213,8 +230,6 @@ export function approximateNumber(r: GeocodeResult): string | null {
   return /^nº \d+ aproximado/.exec(r.label)?.[0] ?? null;
 }
 
-/** Raio, em metros, em que o copiloto prefere um resultado parcial a um exato mais longe. */
-const NEAR_M = 100_000;
 
 /**
  * Melhor destino para o copiloto. Na região primeiro, prefere o nome com todas as palavras da busca
@@ -231,7 +246,7 @@ export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: nu
   };
   const prefix = (r: GeocodeResult) => coversPrefix(words, `${r.name} ${r.label}`);
   const hasNumber = (r: GeocodeResult) => !!address && norm(r.name).split(' ').includes(address.housenumber);
-  const isNear = (r: GeocodeResult) => haversine([origin.lon, origin.lat], [r.lon, r.lat]) <= NEAR_M;
+  const isNear = (r: GeocodeResult) => haversine([origin.lon, origin.lat], [r.lon, r.lat]) <= NEARBY_M;
   for (const g of [results.filter(isNear), results.filter((r) => !isNear(r))]) {
     for (const match of [whole, prefix]) {
       const hit = g.find((r) => match(r) && hasNumber(r)) ?? g.find(match);
@@ -241,9 +256,45 @@ export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: nu
   return results[0];
 }
 
-export async function reverseGeocode(lat: number, lon: number): Promise<GeocodeResult | null> {
+const countryNames = new Intl.DisplayNames(['pt-BR'], { type: 'region' });
+
+/**
+ * O destino escolhido fica em outro país e o pedido não cita onde ele fica: "Sky Corporate" em Uberlândia não
+ * pode virar rota para os EUA. Citar o nome inteiro do bairro, da cidade, do estado ou do país, também em
+ * português ("London Heathrow Airport", "Sky Corporate, Pune", "Sky Corporate, Estados Unidos"), ou pedir a
+ * própria cidade ("Buenos Aires", "Londres"), deixa passar. Parte do nome não conta: "United Bank" não cita
+ * "United States", e "Santa" não pede "Santa Maria". Sem saber o país de algum dos dois, deixa passar.
+ */
+export function foreignForLocalQuery(q: string, hit: GeocodeResult, homeCountry: string | null): boolean {
+  if (!homeCountry || !hit.countryCode || hit.countryCode === homeCountry) return false;
+  if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) {
+    // O nome vem no idioma local ("London" para "Londres"); só barra quando o pedido é parte do nome ("Sant", "Santa").
+    const words = queryWords(q);
+    const name = queryWords(hit.name);
+    if (!coversPrefix(words, hit.name) || name.every((n) => words.includes(n))) return false;
+  }
+  const text = ` ${norm(q)} `;
+  const places = [...(hit.area ?? []), countryNames.of(hit.countryCode) ?? ''];
+  return !places.some((a) => norm(a) !== '' && text.includes(` ${norm(a)} `));
+}
+
+const countryCache = ttlCache<string | null>(24 * 60 * 60_000, 5000);
+
+/** País do ponto pelo reverse do Photon. Manda só o centro da célula de ~5 km, não o ponto. Se o Photon falhar, null. */
+export async function countryAt(p: LatLon): Promise<string | null> {
+  const cell = geohash(p.lat, p.lon, 5);
+  const hit = countryCache.get(cell);
+  if (hit !== undefined) return hit;
+  const [lon, lat] = geohashCenter(cell);
+  const r = await reverseGeocode(lat, lon, 3000).catch(() => null);
+  if (r) countryCache.set(cell, r.countryCode ?? null);
+  return r?.countryCode ?? null;
+}
+
+export async function reverseGeocode(lat: number, lon: number, timeoutMs?: number): Promise<GeocodeResult | null> {
   const res = await fetchJson<{ features: PhotonFeature[] }>(
     `${config.photonUrl}/reverse?lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}&limit=1&lang=default`,
+    { timeoutMs },
   );
   return res.features[0] ? toResult(res.features[0]) : null;
 }
