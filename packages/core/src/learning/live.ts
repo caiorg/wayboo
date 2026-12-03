@@ -16,6 +16,10 @@ export const LIVE_HALF_LIFE_MS = 5 * 60_000;
 /** Um trecho alcançado 45 min depois do instante das observações já não usa o ao vivo. */
 export const LIVE_HORIZON_MS = 45 * 60_000;
 export const LIVE_MIN_USERS = 3;
+/** Piso de privacidade do mínimo de usuários: nenhum ajuste (env ou área de desenvolvedor) publica um trecho com menos. */
+export const LIVE_MIN_USERS_FLOOR = 2;
+/** Menor janela aceita. A maior é `LIVE_WINDOW_MS`, o prazo de `live_obs` descrito em docs/privacidade.md. */
+export const LIVE_WINDOW_MIN_MS = 5 * 60_000;
 /** Peso equivalente do histórico: com peso ao vivo `w`, o ao vivo leva `w / (w + 1)` do caminho. */
 const LIVE_PRIOR_K = 1;
 
@@ -71,14 +75,26 @@ export function liveObservations(
   return out;
 }
 
+/** Prende a janela entre `LIVE_WINDOW_MIN_MS` e `LIVE_WINDOW_MS`. */
+export const clampLiveWindow = (ms: number) => Math.min(LIVE_WINDOW_MS, Math.max(LIVE_WINDOW_MIN_MS, ms));
+
 /**
- * Agrega as observações da janela que termina em `now`, sem as de `exclude` (quem consulta).
- * Trechos com menos de `minUsers` usuários ficam de fora.
+ * Agrega as observações da janela de `windowMs` que termina em `now`, sem as de `exclude` (quem consulta).
+ * Trechos com menos de `minUsers` usuários ficam de fora. `minUsers` abaixo de `LIVE_MIN_USERS_FLOOR` vale o piso,
+ * e `windowMs` fica entre `LIVE_WINDOW_MIN_MS` e `LIVE_WINDOW_MS`.
  */
-export function aggregateLive(observations: LiveObservation[], now: number, minUsers = LIVE_MIN_USERS, exclude?: string): LiveMap {
+export function aggregateLive(
+  observations: LiveObservation[],
+  now: number,
+  minUsers = LIVE_MIN_USERS,
+  exclude?: string,
+  windowMs = LIVE_WINDOW_MS,
+): LiveMap {
+  const k = Math.max(LIVE_MIN_USERS_FLOOR, minUsers);
+  const from = now - clampLiveWindow(windowMs);
   const latest = new Map<string, Map<string, LiveObservation>>();
   for (const o of observations) {
-    if (o.contributor === exclude || o.t > now || o.t < now - LIVE_WINDOW_MS) continue;
+    if (o.contributor === exclude || o.t > now || o.t < from) continue;
     let bySeg = latest.get(o.seg);
     if (!bySeg) latest.set(o.seg, (bySeg = new Map()));
     const prev = bySeg.get(o.contributor);
@@ -86,7 +102,7 @@ export function aggregateLive(observations: LiveObservation[], now: number, minU
   }
   const out: LiveMap = new Map();
   for (const [seg, bySeg] of latest) {
-    if (bySeg.size < minUsers) continue;
+    if (bySeg.size < k) continue;
     let w = 0;
     let sum = 0;
     for (const o of bySeg.values()) {
