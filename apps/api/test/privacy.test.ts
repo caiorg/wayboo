@@ -41,7 +41,7 @@ describe('opt-in do aprendizado coletivo', () => {
     expect(rows(CROWD)).toEqual(before);
   });
 
-  it('com opt-in soma só chaves de trecho e contexto, com a data sem horário', async () => {
+  it('com opt-in soma só chaves de trecho, padrão geral e contexto, com a data sem horário', async () => {
     const user = await register();
     expect((await call(user, 'PUT', '/privacy', { shareCrowd: true })).body).toEqual({ shareCrowd: true });
 
@@ -49,8 +49,9 @@ describe('opt-in do aprendizado coletivo', () => {
 
     const crowd = rows(CROWD);
     expect(crowd.length).toBeGreaterThan(0);
+    expect(crowd.some((r) => r.key.startsWith('g|'))).toBe(true);
     for (const r of crowd) {
-      expect(r.key).toMatch(/^(sb|s|c)\|/);
+      expect(r.key).toMatch(/^(sb|s|c|g)\|/);
       expect(r.t % DAY_MS).toBe(0);
       expect(JSON.stringify(r)).not.toContain(user.userId);
     }

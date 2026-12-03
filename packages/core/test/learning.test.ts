@@ -538,6 +538,71 @@ describe('ETA sem dado de trânsito no pico', () => {
   });
 });
 
+describe('padrão coletivo por tipo de dia e horário', () => {
+  const DAY = 86_400_000;
+  const drive = (r: Route, depart: number, factor: number, rnd: () => number) => {
+    const truth = r.segments.map((s) => s.baseDurationS * factor * (0.95 + rnd() * 0.1));
+    const trace = analyzeTrace(r, [...simulateDrive(r, truth, depart, 1, 3, rnd)]);
+    return learnFromTrip({ route: r, observations: trace.observations, departAt: depart, timeZone: TZ, user: new Map(), crowd: new Map(), ctx: NO_CTX });
+  };
+
+  it('a viagem soma ao agregado o padrão geral do tipo de dia e da faixa, com a data sem horário', () => {
+    const r = makeRoute('r', HOME, WORK);
+    const depart = at(1, 8, 10);
+    const lt = localTime(depart, TZ);
+    const learned = drive(r, depart, 2, mulberry(3));
+    const g = learned.crowd.get(statKey.global(lt.dayType, lt.bin));
+    expect(g).toBeDefined();
+    expect(g!.mean).toBeCloseTo(Math.log(2), 1);
+    expect(g!.t % DAY).toBe(0);
+    expect(learned.user.get(statKey.global(lt.dayType, lt.bin))!.t % DAY).not.toBe(0);
+  });
+
+  it('usuário sem viagens recebe o pico do agregado num trajeto que ninguém fez', () => {
+    const rnd = mulberry(5);
+    const crowd: StatsMap = new Map();
+    // Outros usuários: pico 2x às 8h dos dias úteis em outro trajeto.
+    const other = makeRoute('o', HOME, WORK);
+    for (let day = 0; day < 14; day++) {
+      const depart = at(day, 8, 0);
+      if (localTime(depart, TZ).dayType !== 'weekday') continue;
+      for (const [k, v] of drive(other, depart, 2, rnd).crowd) crowd.set(k, v);
+    }
+    const fresh = makeRoute('f', [-46.7, -23.5], [-46.68, -23.53]);
+    expect(fresh.segments.some((s) => crowd.has(statKey.seg(s.key)))).toBe(false);
+    const peakAt = at(15, 8, 0);
+    expect(localTime(peakAt, TZ).dayType).toBe('weekday');
+    const eta = (c: StatsMap, departAt: number) => predictEta({ route: fresh, departAt, timeZone: TZ, user: new Map(), crowd: c, ctx: NO_CTX });
+
+    expect(eta(new Map(), peakAt).durationS).toBeCloseTo(fresh.baseDurationS, 6);
+    expect(eta(crowd, peakAt).durationS / fresh.baseDurationS).toBeGreaterThan(1.5);
+    // O padrão de dia útil não vai para o domingo.
+    const sundayAt = at(13, 8, 0);
+    expect(localTime(sundayAt, TZ).dayType).toBe('sunday');
+    expect(eta(crowd, sundayAt).durationS).toBeCloseTo(fresh.baseDurationS, 6);
+  });
+
+  it('encolhe usuário → coletivo → ROOT', () => {
+    const now = at(2, 8, 0);
+    const crowd: StatsMap = new Map([[statKey.global('weekday', 16), observe(undefined, 0.5, now, 4)]]);
+    const user: StatsMap = new Map([[statKey.global('weekday', 16), observe(undefined, 0.1, now, 6)]]);
+    const est = (u: StatsMap, c: StatsMap) => estimateSegment('nunca-visto', 'weekday', 16, u, c, now);
+
+    // Sem dado nenhum: ROOT.
+    expect(est(new Map(), new Map())).toMatchObject({ mean: 0, userW: 0, crowdW: 0 });
+    // Só o agregado: encolhe com k = 6 rumo a ROOT (0; 0,05).
+    const crowdOnly = est(new Map(), crowd);
+    expect(crowdOnly.mean).toBeCloseTo((4 * 0.5) / 10, 9);
+    expect(crowdOnly.variance).toBeCloseTo((6 * 0.05) / 10, 9);
+    // Usuário e agregado: o padrão do usuário encolhe com k = 6 rumo ao coletivo.
+    expect(est(user, crowd).mean).toBeCloseTo((6 * 0.1 + 6 * 0.2) / 12, 9);
+    // Só o usuário: encolhe direto rumo a ROOT.
+    expect(est(user, new Map()).mean).toBeCloseTo((6 * 0.1) / 12, 9);
+    // O padrão geral não conta como observação do trecho: a confiança não sobe.
+    expect(est(user, crowd)).toMatchObject({ userW: 0, crowdW: 0 });
+  });
+});
+
 describe('preferências', () => {
   it('aprende que o usuário evita pedágio mesmo perdendo alguns minutos', () => {
     const toll = makeRoute('t', HOME, WORK, { hasToll: true });
