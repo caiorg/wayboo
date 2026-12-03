@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aggregateLive,
   LIVE_HALF_LIFE_MS,
+  LIVE_MIN_USERS_FLOOR,
   LIVE_WINDOW_MS,
   liveObservations,
   predictEta,
@@ -53,6 +54,22 @@ describe('agregação ao vivo', () => {
   it('aceita outro mínimo de usuários', () => {
     expect(aggregateLive([obs('a', 1), obs('b', 1)], NOW, 2).get('seg0')?.users).toBe(2);
     expect(aggregateLive([obs('a', 1), obs('b', 1), obs('c', 1)], NOW, 4).size).toBe(0);
+  });
+
+  it('não publica abaixo do piso de 2 usuários, nem com mínimo menor', () => {
+    expect(LIVE_MIN_USERS_FLOOR).toBe(2);
+    expect(aggregateLive([obs('a', 1)], NOW, 1).size).toBe(0);
+    expect(aggregateLive([obs('a', 1)], NOW, 0).size).toBe(0);
+    expect(aggregateLive([obs('a', 1), obs('b', 1)], NOW, 1, 'b').size).toBe(0);
+  });
+
+  it('aceita janela menor, presa entre 5 e 15 min', () => {
+    const three = [obs('a', 1), obs('b', 1), obs('c', 1, 6 * MIN)];
+    expect(aggregateLive(three, NOW, 3, undefined, 10 * MIN).get('seg0')?.users).toBe(3);
+    expect(aggregateLive(three, NOW, 3, undefined, 5 * MIN).size).toBe(0);
+    // Abaixo de 5 min vale 5; acima de 15, vale 15.
+    expect(aggregateLive([obs('a', 1), obs('b', 1), obs('c', 1, 4 * MIN)], NOW, 3, undefined, MIN).get('seg0')?.users).toBe(3);
+    expect(aggregateLive([obs('a', 1), obs('b', 1), obs('c', 1, 16 * MIN)], NOW, 3, undefined, 60 * MIN).size).toBe(0);
   });
 
   it('conta cada usuário uma vez, com a observação mais recente dele', () => {

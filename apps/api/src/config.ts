@@ -45,9 +45,12 @@ const RetentionEnv = z.object({
 
 const retentionEnv = parseEnv(RetentionEnv);
 
-/** Mínimo de usuários distintos num trecho, nos últimos 15 min, para o trânsito ao vivo valer (k-anonimato). */
+/**
+ * Mínimo de usuários distintos num trecho, nos últimos 15 min, para o trânsito ao vivo valer (k-anonimato).
+ * Mesmos limites do ajuste `liveTrafficMinUsers` (`admin/settings.ts`): o padrão nunca é reduzido em silêncio.
+ */
 const LiveEnv = z.object({
-  LIVE_TRAFFIC_MIN_USERS: optionalText.transform((v) => (v === undefined ? 3 : Number(v))).pipe(z.number().int().min(2)),
+  LIVE_TRAFFIC_MIN_USERS: optionalText.transform((v) => (v === undefined ? 3 : Number(v))).pipe(z.number().int().min(2).max(100)),
 });
 
 const liveEnv = parseEnv(LiveEnv);

@@ -18,6 +18,7 @@ import {
   type TraceSample,
   type TripContext,
 } from '@wayboo/core';
+import { liveWindowMs } from '../admin/settings';
 import {
   CROWD,
   db,
@@ -165,7 +166,7 @@ function recordLiveTraffic(userId: string, tripId: string, prevLastT: number, la
   if (!route) return;
   const samples = getSamples(tripId, Math.max(starts.at(-1)! - 5000, lastT - LIVE_LOOKBACK_MS)).filter((s) => s.t <= lastT);
   const fresh = analyzeTrace(route, samples).observations.filter((o) => o.enteredAt + o.durationS * 1000 > prevLastT);
-  saveLiveObservations(userId, liveObservations(route, fresh, lastT, now, offset), now);
+  saveLiveObservations(userId, liveObservations(route, fresh, lastT, now, offset), now, liveWindowMs());
 }
 
 export function rerouteTrip(userId: string, tripId: string, planId: string, routeIndex: number, deviceT?: number): { seq: number } {

@@ -38,7 +38,7 @@ import {
   type WeatherNow,
 } from '@wayboo/core';
 import type { z } from 'zod';
-import { config } from '../config';
+import { liveMinUsers, liveWindowMs } from '../admin/settings';
 import { alertsInBox, CROWD, getPlaces, getPrefs, loadLiveObservations, loadStats, savePlan } from '../db';
 import { currentWeather, weatherFlags } from '../providers/geo-services';
 import { HttpError } from '../providers/http';
@@ -229,10 +229,15 @@ export function evaluatePlan(
   const segKeys = routes.flatMap((r) => r.segments.map((s) => s.key));
   const user = loadStats(userId, segKeys);
   const crowd = loadStats(CROWD, segKeys);
-  // Trânsito dos últimos 15 min; no ETA perde efeito para saídas e trechos mais distantes de agora.
+  // Trânsito da janela ao vivo (até 15 min); no ETA perde efeito para saídas e trechos mais distantes de agora.
+  // Mínimo e janela vêm dos ajustes do servidor, lidos a cada pedido.
   const now = Date.now();
+  const windowMs = liveWindowMs();
   // Sem a medida de quem pede, que não conta para o mínimo de usuários.
-  const live: LiveTraffic = { segments: aggregateLive(loadLiveObservations(segKeys, now), now, config.liveTrafficMinUsers, userId), at: now };
+  const live: LiveTraffic = {
+    segments: aggregateLive(loadLiveObservations(segKeys, now, windowMs), now, liveMinUsers(), userId, windowMs),
+    at: now,
+  };
   const places = getPlaces(userId);
   const originPlace = matchPlace(places, req.origin.lat, req.origin.lon);
   const destinationPlace = matchPlace(places, req.destination.lat, req.destination.lon);

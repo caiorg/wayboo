@@ -16,6 +16,7 @@ import {
 import type { Writable } from 'node:stream';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
+import { registerAdminRoutes } from './admin/routes';
 import { BYOK_PROVIDERS, BYOK_RATE, byokOf, byokProvider } from './ai/byok';
 import { briefPlan, narrateInsights } from './ai/planner';
 import { llm } from './ai/providers';
@@ -211,6 +212,8 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
     revokeOrThrow(userId, id);
     return reply.status(204).send();
   });
+
+  registerAdminRoutes(app, authOf, clientIp);
 
   app.get('/geocode', async (req) => {
     const { lat, lon } = LatLonSchema.shape;
