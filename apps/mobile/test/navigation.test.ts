@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   updateOpts: [] as unknown[],
   bgSupported: true,
   offRoute: false,
+  alongM: 0,
   visit: false,
   async: new Map<string, string>(),
   readGate: null as Promise<void> | null,
@@ -48,24 +49,30 @@ vi.mock('expo-speech', () => ({
   getAvailableVoicesAsync: vi.fn(async () => []),
   VoiceQuality: { Default: 'Default', Enhanced: 'Enhanced' },
 }));
-vi.mock('@wayboo/core', () => ({
-  INSTRUCTION_LANGUAGE: 'pt-BR',
-  createNavigator: (route: unknown, opts: unknown) => {
-    const nav = { route, opts, updates: 0 };
-    mocks.navigators.push(nav);
-    return {
-      speedWarnings: () => ({ from: (route as { id: string }).id }),
-      update: (_fix: unknown, opts: unknown) => {
-        nav.updates++;
-        mocks.updateOpts.push(opts);
-        return { arrived: false, offRoute: mocks.offRoute, announcement: mocks.announcement };
-      },
-    };
-  },
-  simulateDrive: function* () {},
-  markVisitedStops: (stops: unknown[]) => (mocks.visit ? [...stops] : stops),
-  rerouteRequest: () => ({}),
-}));
+vi.mock('@wayboo/core', async () => {
+  const core = await vi.importActual<typeof import('@wayboo/core')>('@wayboo/core');
+  return {
+    INSTRUCTION_LANGUAGE: 'pt-BR',
+    appendPath: core.appendPath,
+    cumulativeDistances: core.cumulativeDistances,
+    splitTrail: core.splitTrail,
+    createNavigator: (route: unknown, opts: unknown) => {
+      const nav = { route, opts, updates: 0 };
+      mocks.navigators.push(nav);
+      return {
+        speedWarnings: () => ({ from: (route as { id: string }).id }),
+        update: (_fix: unknown, opts: unknown) => {
+          nav.updates++;
+          mocks.updateOpts.push(opts);
+          return { arrived: false, offRoute: mocks.offRoute, alongM: mocks.alongM, announcement: mocks.announcement };
+        },
+      };
+    },
+    simulateDrive: function* () {},
+    markVisitedStops: (stops: unknown[]) => (mocks.visit ? [...stops] : stops),
+    rerouteRequest: () => ({}),
+  };
+});
 vi.mock('../src/lib/api', () => ({
   ApiError: class extends Error {
     constructor(
@@ -106,11 +113,21 @@ vi.mock('../src/lib/backgroundLocation', () => ({
   stopBackgroundLocation: vi.fn(async () => {}),
 }));
 
+// Uns 1 km para leste, e a rota do recálculo, que começa ao norte, onde o carro saiu da rota.
+const R0: [number, number][] = [
+  [-46.6, -23.5],
+  [-46.59, -23.5],
+];
+const R2: [number, number][] = [
+  [-46.595, -23.495],
+  [-46.58, -23.495],
+];
+
 const plan = {
   planId: 'p1',
   destinationName: 'Av. Paulista, 1000',
   waypoints: [],
-  routes: [{ route: { id: 'r0' }, eta: { segmentDurationsS: [] }, alerts: [] }],
+  routes: [{ route: { id: 'r0', geometry: R0 }, eta: { segmentDurationsS: [] }, alerts: [] }],
 } as unknown as PlanResponse;
 
 const TRIP_KEY = 'wayboo-active-trip';
@@ -130,6 +147,7 @@ beforeEach(() => {
   mocks.updateOpts = [];
   mocks.bgSupported = true;
   mocks.offRoute = false;
+  mocks.alongM = 0;
   mocks.visit = false;
   mocks.navigators = [];
   mocks.readGate = null;
@@ -736,7 +754,7 @@ describe('navegação sem rede', () => {
   });
 
   it('recálculo com sucesso limpa o aviso e grava a rota nova', async () => {
-    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2' }, eta: { segmentDurationsS: [] } }] };
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] } }] };
     let resolve!: (r: PlanResponse) => void;
     vi.mocked(api.plan).mockReturnValueOnce(new Promise((r) => (resolve = r)));
     mocks.offRoute = true;
@@ -747,15 +765,74 @@ describe('navegação sem rede', () => {
     await settle();
     await settle();
     const s = useNavSession.getState();
-    expect(s.route).toEqual({ id: 'r2' });
+    expect(s.route).toMatchObject({ id: 'r2' });
     expect(s.error).toBeNull();
     expect(JSON.parse(mocks.async.get(TRIP_KEY)!).plan.planId).toBe('p2');
     // A etapa nova começa no fix que saiu da rota, no relógio das amostras.
     expect(api.reroute).toHaveBeenCalledWith('t1', 'p2', 0, fix.t);
   });
 
+  it('o recálculo mantém o trecho percorrido e liga o desvio à rota nova', async () => {
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] };
+    let resolve!: (r: PlanResponse) => void;
+    vi.mocked(api.plan).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    await startNavigation(plan, 0, false);
+    expect(useNavSession.getState().trail).toEqual({ traveled: [R0[0]], remaining: R0 });
+    // Meio da rota, depois sai dela para o norte. O primeiro fix fora dispara o recálculo.
+    mocks.alongM = 500;
+    useLocationStore.setState({ fix: { t: 1, lat: -23.5, lon: -46.5951 } });
+    const reached = useNavSession.getState().trail!.traveled.at(-1)!;
+    mocks.offRoute = true;
+    useLocationStore.setState({ fix: { t: 2, lat: -23.4975, lon: -46.595 } });
+    // Fix que chega durante o recálculo é posterior à origem da rota nova e não entra no desvio.
+    useLocationStore.setState({ fix: { t: 3, lat: -23.496, lon: -46.5952 } });
+    resolve(next as unknown as PlanResponse);
+    await settle();
+    await settle();
+    const s = useNavSession.getState();
+    expect(s.route).toMatchObject({ id: 'r2' });
+    // Percorrido na rota anterior, desvio até o fix do recálculo e junção no começo da rota nova.
+    const before = [R0[0], reached, [-46.595, -23.4975]];
+    expect(s.trail).toEqual({ traveled: [...before, R2[0]], remaining: R2 });
+    // Avança na rota nova: o percorrido segue desde a partida da viagem.
+    mocks.offRoute = false;
+    mocks.alongM = 0;
+    useLocationStore.setState({ fix: { t: 4, lat: -23.495, lon: -46.595 } });
+    expect(useNavSession.getState().trail!.traveled.slice(0, 3)).toEqual(before);
+    expect(useNavSession.getState().trail!.traveled.at(-1)).toEqual(R2[0]);
+    // A gravação leva o percorrido anterior à rota nova, para a retomada.
+    expect(JSON.parse(mocks.async.get(TRIP_KEY)!).traveled).toEqual(before);
+  });
+
+  it('voltar à rota anterior durante o recálculo não muda o percorrido até a origem da rota nova', async () => {
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] };
+    let resolve!: (r: PlanResponse) => void;
+    vi.mocked(api.plan).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    await startNavigation(plan, 0, false);
+    mocks.alongM = 500;
+    useLocationStore.setState({ fix: { t: 1, lat: -23.5, lon: -46.5951 } });
+    const reached = useNavSession.getState().trail!.traveled.at(-1)!;
+    mocks.offRoute = true;
+    useLocationStore.setState({ fix: { t: 2, lat: -23.4975, lon: -46.595 } });
+    // Durante o recálculo, o carro volta à rota anterior e avança nela.
+    mocks.offRoute = false;
+    mocks.alongM = 800;
+    useLocationStore.setState({ fix: { t: 3, lat: -23.5, lon: -46.5925 } });
+    resolve(next as unknown as PlanResponse);
+    await settle();
+    await settle();
+    expect(useNavSession.getState().trail!.traveled).toEqual([R0[0], reached, [-46.595, -23.4975], R2[0]]);
+  });
+
+  it('retoma com o trecho percorrido antes do recálculo', async () => {
+    const traveled: [number, number][] = [R0[0]!, [-46.595, -23.495]];
+    await saveActiveTrip({ savedAt: Date.now(), apiUrl: 'https://api.wayboo.app', plan, routeIndex: 0, stops: [], tripId: 't9', buffer: [], traveled });
+    expect(await resumeNavigation()).toBe(true);
+    expect(useNavSession.getState().trail).toEqual({ traveled: [...traveled, R0[0]], remaining: R0 });
+  });
+
   it('o recálculo passa ao navegador novo os avisos de velocidade do anterior', async () => {
-    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2' }, eta: { segmentDurationsS: [] } }] };
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] } }] };
     vi.mocked(api.plan).mockResolvedValueOnce(next as unknown as PlanResponse);
     mocks.offRoute = true;
     useLocationStore.setState({ fix });
@@ -792,14 +869,14 @@ describe('navegação sem rede', () => {
   });
 
   it('recálculo que o servidor não registra mantém o navegador da rota anterior', async () => {
-    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2' }, eta: { segmentDurationsS: [] }, alerts: [] }] };
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] };
     vi.mocked(api.plan).mockResolvedValueOnce(next as unknown as PlanResponse);
     vi.mocked(api.reroute).mockRejectedValueOnce(new ApiError(0, 'Sem conexão'));
     mocks.offRoute = true;
     useLocationStore.setState({ fix: { t: 1, lat: -23.5, lon: -46.6 } });
     await startNavigation(plan, 0, false);
     await settle();
-    expect(useNavSession.getState().route).toEqual({ id: 'r0' });
+    expect(useNavSession.getState().route).toMatchObject({ id: 'r0' });
     mocks.offRoute = false;
     useLocationStore.setState({ fix: { t: 2, lat: -23.5, lon: -46.6 } });
     const old = mocks.navigators.find((n) => (n.route as { id: string }).id === 'r0')!;
@@ -847,9 +924,9 @@ describe('navegação sem rede', () => {
     expect(api.plan).toHaveBeenCalledTimes(1);
     await stopNavigation();
     mocks.offRoute = false;
-    const other = { ...plan, planId: 'p3', routes: [{ route: { id: 'r3' }, eta: { segmentDurationsS: [] }, alerts: [] }] } as unknown as PlanResponse;
+    const other = { ...plan, planId: 'p3', routes: [{ route: { id: 'r3', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] } as unknown as PlanResponse;
     await startNavigation(other, 0, false);
-    answer({ ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2' }, eta: { segmentDurationsS: [] }, alerts: [] }] } as unknown as PlanResponse);
+    answer({ ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] } as unknown as PlanResponse);
     await settle();
     expect(useNavSession.getState()).toMatchObject({ route: { id: 'r3' }, rerouting: false, error: null });
     expect(api.reroute).not.toHaveBeenCalled();

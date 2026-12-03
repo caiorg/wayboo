@@ -62,6 +62,31 @@ describe('trânsito ao vivo no mapa', () => {
   });
 });
 
+describe('trajeto percorrido no mapa', () => {
+  const traveled: [number, number][] = [
+    [-46.6, -23.5],
+    [-46.59, -23.5],
+  ];
+
+  it('vira uma linha só na navegação, e nada com menos de dois pontos', () => {
+    expect(buildSources({ ...base, traveled }).traveled.features).toEqual([
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: traveled } },
+    ]);
+    expect(buildSources({ ...base, traveled: [traveled[0]!] }).traveled.features).toEqual([]);
+    expect(buildSources(base).traveled.features).toEqual([]);
+  });
+
+  it('fica sob a rota restante, com cor diferente dela nos dois temas', () => {
+    for (const t of [theme, { ...theme, dark: true, primary: '#4C82FF', routeAlt: '#64748B' }]) {
+      const ids = layerSpecs(t).map((l) => l.id);
+      expect(ids.indexOf('traveled-line')).toBeLessThan(ids.indexOf('routes-casing'));
+      const color = layerSpecs(t).find((l) => l.id === 'traveled-line')?.paint?.['line-color'];
+      expect(color).toBe(t.routeAlt);
+      expect(color).not.toBe(t.primary);
+    }
+  });
+});
+
 describe('revealTarget', () => {
   // Pixel 5: 393 x 851 pt, folha cobrindo os 400 pt de baixo e o topo até 100 pt. Meio da área livre: (196,5; 275,5).
   const size = { width: 393, height: 851 };

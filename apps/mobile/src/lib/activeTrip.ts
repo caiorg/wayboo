@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { PlanResponse, TraceSample, TripStop } from '@wayboo/core';
+import type { Coord, PlanResponse, TraceSample, TripStop } from '@wayboo/core';
 
 /**
  * Navegação em curso gravada no aparelho. Se o sistema fechar o app sem rede, a rota já calculada e o rastro
@@ -14,6 +14,8 @@ export interface ActiveTrip {
   stops: TripStop[];
   tripId: string | null;
   buffer: TraceSample[];
+  /** Percorrido antes da rota gravada (rotas trocadas nos recálculos). Ausente nas gravações anteriores ao campo. */
+  traveled?: Coord[];
 }
 
 const KEY = 'wayboo-active-trip';
@@ -45,6 +47,10 @@ function isRouteOption(r: unknown): boolean {
   return !!o.route && typeof o.route === 'object' && Array.isArray(o.eta?.segmentDurationsS) && Array.isArray(o.alerts);
 }
 
+function isCoord(c: unknown): c is Coord {
+  return Array.isArray(c) && c.length === 2 && c.every((n) => typeof n === 'number' && Number.isFinite(n));
+}
+
 function isTrip(x: unknown): x is ActiveTrip & { v: number } {
   if (!x || typeof x !== 'object') return false;
   const t = x as Partial<ActiveTrip> & { v?: unknown };
@@ -58,7 +64,8 @@ function isTrip(x: unknown): x is ActiveTrip & { v: number } {
     t.plan.routes[t.routeIndex] !== undefined &&
     Array.isArray(t.stops) &&
     Array.isArray(t.buffer) &&
-    (t.tripId === null || typeof t.tripId === 'string')
+    (t.tripId === null || typeof t.tripId === 'string') &&
+    (t.traveled === undefined || (Array.isArray(t.traveled) && t.traveled.every(isCoord)))
   );
 }
 
