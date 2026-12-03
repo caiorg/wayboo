@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
 import { LIVE_WINDOW_MS, LatLonSchema, simulateDrive, type LatLon, type PlanResponse, type Route, type TraceSample } from '@wayboo/core';
 
 /**
@@ -61,9 +62,41 @@ export function takeDue(queue: TraceSample[], now: number): { due: TraceSample[]
   return i === -1 ? { due: queue, rest: [] } : { due: queue.slice(0, i), rest: queue.slice(i) };
 }
 
-export interface SimUser {
-  userId: string;
-  token: string;
+const SimUserSchema = z.object({ userId: z.string().min(1), token: z.string().min(1) });
+export type SimUser = z.infer<typeof SimUserSchema>;
+
+/** Arquivo de `--state`: a API e os tokens dos usuários criados, para o `--cleanup`. */
+export const StateSchema = z.object({ api: z.url(), users: z.array(SimUserSchema) });
+export type SimState = z.infer<typeof StateSchema>;
+
+const SimOptionsSchema = z.object({
+  api: z.url({ protocol: /^https?$/ }),
+  from: z.string().transform((v, ctx) => coord(v, ctx)),
+  to: z.string().transform((v, ctx) => coord(v, ctx)),
+  // A API nunca publica um trecho com um só usuário (`LIVE_TRAFFIC_MIN_USERS` vai de 2 para cima).
+  users: z.coerce.number<string>().int().min(2),
+  minutes: z.coerce.number<string>().positive(),
+  // Com 1 ou menos, o trecho não aparece lento.
+  slowdown: z.coerce.number<string>().gt(1),
+  tz: z.string().min(1).max(64),
+});
+export type SimOptions = z.output<typeof SimOptionsSchema>;
+
+function coord(v: string, ctx: z.RefinementCtx): LatLon {
+  try {
+    return parseLatLon(v, 'coordenada');
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'use lat,lon' });
+    return z.NEVER;
+  }
+}
+
+/** Valida as opções do `parseArgs`. O erro cita cada opção inválida, como `--users`. */
+export function parseSimOptions(raw: Record<string, unknown>): SimOptions {
+  const r = SimOptionsSchema.safeParse(raw);
+  if (r.success) return r.data;
+  const names = [...new Set(r.error.issues.map((i) => `--${String(i.path[0])}`))];
+  throw new Error(`Opção ausente ou inválida: ${names.join(', ')}. Uso: --api <url> --from lat,lon --to lat,lon [--users 2+] [--slowdown >1]`);
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';

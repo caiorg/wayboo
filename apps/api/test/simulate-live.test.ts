@@ -12,10 +12,12 @@ import {
   joinCoordArgs,
   lapSamples,
   parseLatLon,
+  parseSimOptions,
   registerUser,
   SAMPLE_STEP_S,
   seededRandom,
   SimDriver,
+  StateSchema,
   takeDue,
 } from '../src/scripts/live-sim';
 import { makeRoute, TZ } from './helpers';
@@ -89,6 +91,39 @@ describe('geração das amostras', () => {
       '--cleanup',
     ]);
     expect(joinCoordArgs(['--from=-23.5,-46.6', '--to'])).toEqual(['--from=-23.5,-46.6', '--to']);
+  });
+
+  const valid = { api: 'https://api.example', from: '-23.56,-46.65', to: '-23.57,-46.66', users: '3', minutes: '15', slowdown: '2.5', tz: TZ };
+
+  it('valida as opções e converte números e coordenadas', () => {
+    expect(parseSimOptions({ ...valid, cleanup: false, state: 'x.json' })).toEqual({
+      api: 'https://api.example',
+      from: { lat: -23.56, lon: -46.65 },
+      to: { lat: -23.57, lon: -46.66 },
+      users: 3,
+      minutes: 15,
+      slowdown: 2.5,
+      tz: TZ,
+    });
+  });
+
+  it.each([
+    ['api', undefined],
+    ['api', 'ftp://api.example'],
+    ['from', '-23.56'],
+    ['users', '1'],
+    ['users', '2.5'],
+    ['minutes', '0'],
+    ['slowdown', '1'],
+    ['tz', ''],
+  ])('recusa --%s %s', (name, v) => {
+    expect(() => parseSimOptions({ ...valid, [name]: v })).toThrow(`--${name}`);
+  });
+
+  it('o estado precisa ter a URL da API e a lista de usuários', () => {
+    expect(StateSchema.safeParse({ api: 'http://localhost:8787', users: [{ userId: 'u', token: 't' }] }).success).toBe(true);
+    expect(StateSchema.safeParse({ api: 'http://localhost:8787', users: {} }).success).toBe(false);
+    expect(StateSchema.safeParse({ users: [] }).success).toBe(false);
   });
 
   it('lê lat,lon com espaços', () => {
@@ -172,6 +207,8 @@ describe('simulate-live contra a API', () => {
     for (let i = 0; i < 3; i++) drivers.push(await SimDriver.create(api, await newUser(), opts(i + 1), drivers[0]?.route));
     const now = Date.now();
     for (const d of drivers) expect(await d.tick(now)).toBeGreaterThan(100);
+    // A primeira volta coube toda no passado: o envio seguinte abre outra viagem com o mesmo plano, ainda com a anterior ativa.
+    for (const d of drivers) expect(await d.tick(Date.now())).toBeGreaterThanOrEqual(1);
 
     const observer = await registerUser(api);
     const p = await api<PlanResponse>(observer.token, 'POST', '/plan', { origin: opts(0).from, destination: opts(0).to, timeZone: TZ });
@@ -183,9 +220,14 @@ describe('simulate-live contra a API', () => {
 
     const ids = drivers.map((d) => d.user.userId);
     expect(countOf('live_obs', 'user_id = ?', ids)).toBeGreaterThan(0);
+    expect(countOf('trips', "user_id = ? AND status = 'active'", ids)).toBe(6);
+    const tripIds = (db.prepare(`SELECT id FROM trips WHERE user_id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: string }[]).map((t) => t.id);
+    expect(countOf('samples', 'trip_id = ?', tripIds)).toBeGreaterThan(300);
+
     expect(await cleanupUsers(api, drivers.map((d) => d.user))).toEqual([]);
     for (const table of ['live_obs', 'trips', 'plans', 'privacy', 'devices', 'stats']) expect(countOf(table, 'user_id = ?', ids)).toBe(0);
-    expect(countOf('samples', 'trip_id IN (SELECT id FROM trips WHERE user_id = ?)', ids)).toBe(0);
+    expect(countOf('samples', 'trip_id = ?', tripIds)).toBe(0);
+    expect(countOf('trip_legs', 'trip_id = ?', tripIds)).toBe(0);
     // As viagens nunca são encerradas: nada vai para o agregado, que não sai com o cleanup.
     expect(countOf('stats', 'user_id = ?', [CROWD])).toBe(0);
     // Rodar de novo com os mesmos tokens (já revogados) não falha.

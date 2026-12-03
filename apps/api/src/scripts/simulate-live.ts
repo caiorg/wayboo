@@ -13,7 +13,18 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { LIVE_MIN_USERS } from '@wayboo/core';
-import { apiClient, cleanupUsers, enableOptIn, joinCoordArgs, parseLatLon, seededRandom, registerUser, SimDriver, type SimUser } from './live-sim';
+import {
+  apiClient,
+  cleanupUsers,
+  enableOptIn,
+  joinCoordArgs,
+  parseSimOptions,
+  registerUser,
+  seededRandom,
+  SimDriver,
+  StateSchema,
+  type SimState,
+} from './live-sim';
 
 const { values } = parseArgs({
   args: joinCoordArgs(process.argv.slice(2)),
@@ -30,21 +41,24 @@ const { values } = parseArgs({
   },
 });
 
-interface State {
-  api: string;
-  users: SimUser[];
-}
-
 const TICK_MS = 15_000;
 const statePath = values.state!;
-const readState = (): State => JSON.parse(readFileSync(statePath, 'utf8')) as State;
-const writeState = (s: State) => writeFileSync(statePath, JSON.stringify(s, null, 2), { mode: 0o600 });
 
-function positive(name: string, raw: string, integer = false): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0 || (integer && !Number.isInteger(n))) throw new Error(`--${name} inválido: ${raw}`);
-  return n;
+/** Lê e valida o estado; um arquivo inválido fica como está e nada é chamado na API. */
+function readState(): SimState {
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(statePath, 'utf8'));
+  } catch {
+    json = null;
+  }
+  const r = StateSchema.safeParse(json);
+  if (!r.success) throw new Error(`${statePath} não é um estado do simulate-live válido; nada foi apagado.`);
+  return r.data;
 }
+/** `exclusive` cria o arquivo só se ele não existe: duas simulações com o mesmo `--state` não sobrescrevem os tokens uma da outra. */
+const writeState = (s: SimState, exclusive = false) =>
+  writeFileSync(statePath, JSON.stringify(s, null, 2), { mode: 0o600, flag: exclusive ? 'wx' : 'w' });
 
 async function cleanup(): Promise<void> {
   if (!existsSync(statePath)) {
@@ -62,28 +76,26 @@ async function cleanup(): Promise<void> {
 }
 
 async function simulate(): Promise<void> {
-  if (!values.api || !values.from || !values.to) throw new Error('Informe --api <url>, --from lat,lon e --to lat,lon.');
-  if (existsSync(statePath)) throw new Error(`${statePath} já existe: rode --cleanup antes de outra simulação.`);
-  const from = parseLatLon(values.from, '--from');
-  const to = parseLatLon(values.to, '--to');
-  const users = positive('users', values.users!, true);
-  if (users < 2) throw new Error('--users precisa ser 2 ou mais: a API nunca publica um trecho com um só usuário.');
-  const durationMs = positive('minutes', values.minutes!) * 60_000;
-  const slowdown = positive('slowdown', values.slowdown!);
-  if (slowdown <= 1) throw new Error('--slowdown precisa ser maior que 1 para o trecho aparecer lento.');
+  const { api: apiUrl, from, to, users, minutes, slowdown, tz } = parseSimOptions(values);
   if (users < LIVE_MIN_USERS) {
     console.warn(`Com ${users} usuários, o servidor precisa de LIVE_TRAFFIC_MIN_USERS=${users} (só em servidor de teste).`);
   }
+  const state: SimState = { api: apiUrl, users: [] };
+  try {
+    writeState(state, true);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${statePath} já existe: rode --cleanup antes de outra simulação.`);
+    throw e;
+  }
 
-  const api = apiClient(values.api);
-  const state: State = { api: values.api, users: [] };
+  const api = apiClient(apiUrl);
   const drivers: SimDriver[] = [];
   for (let i = 0; i < users; i++) {
     const user = await registerUser(api);
     state.users.push(user);
     writeState(state);
     await enableOptIn(api, user);
-    drivers.push(await SimDriver.create(api, user, { from, to, timeZone: values.tz!, slowdown, random: seededRandom(i + 1) }, drivers[0]?.route));
+    drivers.push(await SimDriver.create(api, user, { from, to, timeZone: tz, slowdown, random: seededRandom(i + 1) }, drivers[0]?.route));
   }
   const route = drivers[0]!.route;
   console.log(
@@ -97,11 +109,13 @@ async function simulate(): Promise<void> {
     stop = true;
     wake();
   });
-  const end = Date.now() + durationMs;
+  const end = Date.now() + minutes * 60_000;
   while (!stop && Date.now() < end) {
     const now = Date.now();
     const sent = await Promise.all(drivers.map((d) => d.tick(now)));
     console.log(`${new Date(now).toISOString().slice(11, 19)} ${sent.reduce((a, b) => a + b, 0)} amostras enviadas`);
+    // Ctrl+C durante o envio: `wake` ainda não aponta para esta espera.
+    if (stop) break;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, Math.min(TICK_MS, Math.max(0, end - Date.now())));
       wake = () => {
