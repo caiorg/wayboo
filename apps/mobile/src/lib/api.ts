@@ -64,7 +64,10 @@ export class LocalSaveError extends Error {}
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-const UNREADABLE = 'Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL em Ajustes.';
+/** Onde ficam a URL da API e a IA própria. A entrada da área fica escondida, então a mensagem diz como abri-la. */
+const DEV_AREA = 'na área de desenvolvedor (toque 7 vezes na versão, em Ajustes > Sobre)';
+
+const UNREADABLE = `Resposta inválida ou incompleta do servidor. Tente de novo ou confira a URL da API ${DEV_AREA}.`;
 
 /** JSON válido sem o formato que a rota devolve. */
 const unreadableResponse = () => new ApiError(0, UNREADABLE);
@@ -113,7 +116,7 @@ async function send<T>(
     // O corpo pode chegar depois dos cabeçalhos: o timeout vale até terminar a leitura.
     data = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
   } catch {
-    throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL em Ajustes.`);
+    throw new ApiError(0, `Sem conexão com o servidor (${baseUrl}). Confira a URL da API ${DEV_AREA}.`);
   } finally {
     clearTimeout(timer);
   }
@@ -235,16 +238,16 @@ function secureUrl(baseUrl: string): boolean {
 }
 
 /**
- * Cabeçalhos da chave de IA própria. Sem escolha em Ajustes, nenhum: o servidor usa o provedor dele. Com escolha e sem
+ * Cabeçalhos da chave de IA própria. Sem escolha na área de desenvolvedor, nenhum: o servidor usa o provedor dele. Com escolha e sem
  * chave no aparelho, erro em vez de cair calado na IA do servidor.
  */
 async function aiHeaders(baseUrl: string): Promise<Record<string, string>> {
   const ai = useSettings.getState().ai;
   if (!ai) return {};
   if (!secureUrl(baseUrl))
-    throw new AiKeyError(0, 'A chave de IA própria só é enviada por HTTPS. Use um servidor https:// ou volte para a IA do servidor em Ajustes.');
+    throw new AiKeyError(0, `A chave de IA própria só é enviada por HTTPS. Use um servidor https:// ou volte para a IA do servidor ${DEV_AREA}.`);
   const key = await readAiKey().catch(() => null);
-  if (!key) throw new AiKeyError(0, 'A chave de IA própria não está neste aparelho. Cadastre de novo em Ajustes ou volte para a IA do servidor.');
+  if (!key) throw new AiKeyError(0, `A chave de IA própria não está neste aparelho. Cadastre de novo ${DEV_AREA} ou volte para a IA do servidor.`);
   return { 'x-ai-provider': ai.provider, 'x-ai-model': ai.model, 'x-ai-key': key };
 }
 
@@ -276,6 +279,9 @@ async function request<T>(method: Method, path: string, body?: unknown, timeoutM
   }
 }
 
+/** Entradas do registro por página na área de desenvolvedor. */
+export const ADMIN_LOG_PAGE = 50;
+
 /** Resposta de `GET /me/export`: as linhas de cada tabela ligadas ao usuário. */
 export interface UserDataExport {
   userId: string;
@@ -300,6 +306,54 @@ export interface Health {
   byok?: string[];
   /** Ausente em servidores anteriores ao self-host; `null` quando o servidor não serve mapa. */
   map?: { light: string; dark: string } | null;
+}
+
+/** `GET /admin/me`: qualquer conta pode perguntar. */
+export interface AdminMe {
+  userId: string;
+  developer: boolean;
+  /** O autenticador da conta está confirmado. */
+  totp: boolean;
+  /** O servidor subiu sem desenvolvedor e espera o código de ativação do log. */
+  activationPending: boolean;
+}
+
+/** Semente do TOTP a cadastrar no autenticador. Só sai do servidor antes da confirmação. */
+export interface TotpSetup {
+  secret: string;
+  otpauthUrl: string;
+}
+
+/** Um limite do servidor em `GET /admin/settings`. */
+export interface AdminSetting {
+  key: string;
+  label: string;
+  unit: string;
+  value: number;
+  default: number;
+  overridden: boolean;
+  min: number;
+  max: number;
+  /** Env que dá o padrão; `null` quando o padrão é uma constante do código. */
+  env: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminLogEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  oldValue: string | null;
+  newValue: string | null;
+}
+
+export interface AdminDeveloper {
+  userId: string;
+  since: string;
+  grantedBy: string | null;
+  totp: boolean;
 }
 
 export const api = {
@@ -382,4 +436,20 @@ export const api = {
   },
   updatePlace: (id: string, patch: { kind?: 'home' | 'work' | 'other'; name?: string | null }) =>
     request<unknown>('PATCH', `/places/${id}`, patch),
+  /** Área de desenvolvedor (docs/self-host.md). Fora de `me`, o servidor responde 403 a quem não tem o papel. */
+  admin: {
+    me: () => request<AdminMe>('GET', '/admin/me'),
+    activate: (code: string) => request<TotpSetup>('POST', '/admin/activate', { code }),
+    totpSetup: () => request<TotpSetup>('POST', '/admin/totp/setup', {}),
+    totpConfirm: (totp: string) => request<{ totp: true }>('POST', '/admin/totp/confirm', { totp }),
+    settings: () => request<{ settings: AdminSetting[] }>('GET', '/admin/settings'),
+    /** `value` `null` volta ao padrão. */
+    setSetting: (key: string, value: number | null, totp: string) =>
+      request<{ setting: AdminSetting }>('PUT', `/admin/settings/${encodeURIComponent(key)}`, { value, totp }),
+    log: (before?: number, limit = ADMIN_LOG_PAGE) =>
+      request<{ entries: AdminLogEntry[] }>('GET', `/admin/log?limit=${limit}${before ? `&before=${before}` : ''}`),
+    developers: () => request<{ developers: AdminDeveloper[] }>('GET', '/admin/developers'),
+    setDeveloper: (userId: string, developer: boolean, totp: string) =>
+      request<{ developers: AdminDeveloper[] }>('PUT', `/admin/developers/${encodeURIComponent(userId)}`, { developer, totp }),
+  },
 };

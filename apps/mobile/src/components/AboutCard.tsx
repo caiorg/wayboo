@@ -5,8 +5,11 @@ import { Button, Card, T } from '@/components/ui';
 import { aboutInfo, applyUpdate, findUpdate, updateView, type UpdateState } from '@/lib/appUpdates';
 import { useTheme } from '@/lib/theme';
 
-/** `onVersionPress`: toque na linha da versão, ponto de entrada de recursos escondidos (ex.: modo desenvolvedor, #225). */
-export function AboutCard({ onVersionPress }: { onVersionPress?: () => void }) {
+/**
+ * Versão e botão de atualização, para todos. Os detalhes do update (runtime, canal, id) ficam na área de desenvolvedor
+ * (`UpdateDetails`). `onVersionPress`: toque na linha da versão, que liga o modo desenvolvedor; `hint` responde a ele.
+ */
+export function AboutCard({ onVersionPress, hint }: { onVersionPress?: () => void; hint?: string | null }) {
   const t = useTheme();
   const info = useMemo(() => aboutInfo(), []);
   const { isUpdatePending } = useUpdates();
@@ -44,14 +47,7 @@ export function AboutCard({ onVersionPress }: { onVersionPress?: () => void }) {
       ) : (
         version
       )}
-      {info.rows.map((r) => (
-        <View key={r.label} style={styles.row}>
-          <T>{r.label}</T>
-          <T variant={r.mono ? 'caption' : 'body'} color={t.textMuted} style={[styles.value, r.mono && styles.mono]}>
-            {r.value}
-          </T>
-        </View>
-      ))}
+      {hint ? <T variant="caption">{hint}</T> : null}
       {info.note ? <T variant="caption">{info.note}</T> : null}
       {info.canCheck ? (
         view.action === 'apply' ? (
@@ -65,6 +61,26 @@ export function AboutCard({ onVersionPress }: { onVersionPress?: () => void }) {
           {view.message}
         </T>
       ) : null}
+    </Card>
+  );
+}
+
+/** Linhas do EAS Update que só servem a quem desenvolve. Nada quando o build não usa EAS Update. */
+export function UpdateDetails() {
+  const t = useTheme();
+  const info = useMemo(() => aboutInfo(), []);
+  return (
+    <Card style={{ gap: 10 }}>
+      <T variant="title">Detalhes do update</T>
+      {info.rows.map((r) => (
+        <View key={r.label} style={styles.row}>
+          <T>{r.label}</T>
+          <T variant={r.mono ? 'caption' : 'body'} selectable color={t.textMuted} style={[styles.value, r.mono && styles.mono]}>
+            {r.value}
+          </T>
+        </View>
+      ))}
+      {info.rows.length === 0 ? <T variant="caption">{info.note ?? 'Sem dados do EAS Update neste build.'}</T> : null}
     </Card>
   );
 }

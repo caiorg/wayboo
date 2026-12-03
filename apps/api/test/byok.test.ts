@@ -238,7 +238,7 @@ describe('BYOK', () => {
 
     expect(res.status).toBe(422);
     expect(res.body.error).toMatch(message);
-    expect(res.body.error).toMatch(/Ajustes/);
+    expect(res.body.error).toMatch(/área de desenvolvedor/);
     expect(res.raw).not.toContain(FRAGMENT);
     expect(res.raw).not.toContain('***');
   });

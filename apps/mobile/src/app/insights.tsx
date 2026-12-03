@@ -42,7 +42,7 @@ export default function InsightsScreen() {
       // Com chave própria, `text` nulo é falha passageira do provedor, não falta de configuração.
       const fallback = useSettings.getState().ai
         ? 'Não foi possível gerar o resumo com a sua chave de IA agora. Tente de novo em instantes.'
-        : 'Configure um provedor de IA na API (AI_PROVIDER) ou a sua chave em Ajustes para gerar o resumo.';
+        : 'Configure um provedor de IA na API (AI_PROVIDER) ou a sua chave na área de desenvolvedor (7 toques na versão, em Ajustes > Sobre) para gerar o resumo.';
       setNarrative(r.text ?? fallback);
     } catch (e) {
       setNarrative(e instanceof Error ? e.message : 'Falha');

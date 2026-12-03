@@ -1,31 +1,21 @@
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { AboutCard } from '@/components/AboutCard';
 import { OfflineMapsCard } from '@/components/OfflineMapsCard';
 import { Button, Card, Chip, T } from '@/components/ui';
-import { aiKeyInBrowser, clearAi, hasAiKey, saveAi } from '@/lib/aiKey';
 import { BACKGROUND_LOCATION_SUPPORTED } from '@/lib/backgroundLocation';
 import { api, ApiError, LocalSaveError, RegistrationLimitError, type DeviceInfo } from '@/lib/api';
 import { exportMyData, type ExportResult } from '@/lib/exportData';
-import { AI_PROVIDERS, DEFAULT_API_URL, normalizeApiUrl, useSettings, type AiProviderId, type ThemePref } from '@/lib/store';
+import { tapCounter, tapHint } from '@/lib/devMode';
+import { normalizeApiUrl, useSettings, type ThemePref } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('pt-BR');
 
-/** `model`: sugestão inicial; vazio quando não há um padrão certo e o usuário escolhe. `of` e `to`: o nome com artigo. */
-const AI_INFO: Record<AiProviderId, { label: string; of: string; to: string; model: string; modelHint: string; keyHint: string }> = {
-  anthropic: { label: 'Anthropic', of: 'da Anthropic', to: 'à Anthropic', model: 'claude-opus-5-5', modelHint: 'claude-opus-5-5', keyHint: 'sk-ant-…' },
-  openai: { label: 'OpenAI', of: 'da OpenAI', to: 'à OpenAI', model: '', modelHint: 'ex.: gpt-4o-mini', keyHint: 'sk-…' },
-  openrouter: { label: 'OpenRouter', of: 'do OpenRouter', to: 'ao OpenRouter', model: '', modelHint: 'ex.: openai/gpt-4o-mini', keyHint: 'sk-or-v1-…' },
-};
-
 export default function SettingsScreen() {
   const t = useTheme();
   const s = useSettings();
-  const [url, setUrl] = useState(s.apiUrl);
-  // Id que o servidor atual usa; antes do primeiro registro, o UUID local que ele vai adotar.
-  const userId = s.credentials[normalizeApiUrl(s.apiUrl)]?.userId ?? s.userId;
-  const [status, setStatus] = useState<string | null>(null);
   // null enquanto carrega ou sem conexão: o opt-in vive no servidor, não no aparelho.
   const [shareCrowd, setShareCrowd] = useState<boolean | null>(null);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
@@ -43,59 +33,17 @@ export default function SettingsScreen() {
   // Só a consulta mais recente vale, e só para o servidor e a identidade em que começou:
   // a resposta de um servidor anterior ou do usuário antigo não substitui a lista atual.
   const devicesGen = useRef(0);
-  // IA: `aiProvider` null é a IA do servidor. A chave digitada só vive neste estado até salvar; a salva nunca volta à tela.
-  const [aiProvider, setAiProvider] = useState<AiProviderId | null>(s.ai?.provider ?? null);
-  const [aiModel, setAiModel] = useState(s.ai?.model ?? '');
-  const [aiKeyDraft, setAiKeyDraft] = useState('');
-  const [aiKeySaved, setAiKeySaved] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiMsg, setAiMsg] = useState<string | null>(null);
-  // Provedores que o servidor aceita com chave própria; null antes do teste de conexão.
-  const [serverByok, setServerByok] = useState<string[] | null>(null);
-  // A chave salva só vale para o provedor em que foi salva.
-  const keyKept = aiKeySaved && aiProvider !== null && s.ai?.provider === aiProvider;
+  const [devHint, setDevHint] = useState<string | null>(null);
+  const taps = useRef(tapCounter());
 
-  const pickAiProvider = (p: AiProviderId | null) => {
-    setAiProvider(p);
-    setAiModel(p && p === s.ai?.provider ? s.ai.model : p ? AI_INFO[p].model : '');
-    setAiKeyDraft('');
-    setAiMsg(null);
+  const versionTap = () => {
+    const left = taps.current.tap(Date.now());
+    const hint = tapHint(left, s.devMode);
+    if (left === 0 && !s.devMode) s.set({ devMode: true });
+    setDevHint(hint);
+    if (hint) AccessibilityInfo.announceForAccessibility(hint);
   };
 
-  const saveAiChoice = async () => {
-    setAiBusy(true);
-    try {
-      if (!aiProvider) {
-        await clearAi();
-        setAiKeySaved(false);
-        setAiMsg('O copiloto usa a IA do servidor. A chave saiu deste aparelho.');
-      } else {
-        const typed = aiKeyDraft.trim();
-        if (!typed && !keyKept) throw new Error(`Cole a chave ${AI_INFO[aiProvider].of}.`);
-        await saveAi({ provider: aiProvider, model: aiModel }, typed || null);
-        setAiKeyDraft('');
-        setAiKeySaved(true);
-        setAiMsg(`Chave salva neste aparelho. O copiloto usa ${AI_INFO[aiProvider].label} (${aiModel.trim()}).`);
-      }
-    } catch (e) {
-      setAiMsg(e instanceof Error ? e.message : 'Não foi possível salvar.');
-    }
-    setAiBusy(false);
-  };
-
-  const removeAiKey = async () => {
-    setAiBusy(true);
-    try {
-      await clearAi();
-      setAiKeySaved(false);
-      setAiProvider(null);
-      setAiModel('');
-      setAiMsg('Chave removida deste aparelho. O copiloto usa a IA do servidor.');
-    } catch {
-      setAiMsg('Não foi possível apagar a chave deste aparelho. Tente de novo.');
-    }
-    setAiBusy(false);
-  };
   const identity = () => `${normalizeApiUrl(useSettings.getState().apiUrl)} ${useSettings.getState().userId}`;
 
   const loadDevices = async () => {
@@ -186,42 +134,30 @@ export default function SettingsScreen() {
     setDeleteState('idle');
   };
 
-  const test = async () => {
-    // Campo vazio volta à URL padrão desta abertura.
-    const nextUrl = normalizeApiUrl(url) || normalizeApiUrl(DEFAULT_API_URL);
-    setUrl(nextUrl);
-    // A confirmação vale para o servidor em que foi armada.
-    if (nextUrl !== normalizeApiUrl(s.apiUrl)) {
-      setDeleteState('idle');
-      setDeleteMsg(null);
-      setExportResult(null);
-      setDeviceConfirm(null);
-      setDeviceMsg(null);
-      devicesGen.current++;
-      setDevices(null);
-    }
-    s.set({ apiUrl: nextUrl });
-    setStatus('Testando…');
-    try {
-      const h = await api.health();
-      setServerByok(h.byok ?? []);
-      const ai = h.ai ? `IA: ${h.ai.provider} (${h.ai.model}).` : 'IA desativada: o copiloto usa regras.';
-      setStatus(`Conectado. ${ai} ${h.map ? 'Mapa do próprio servidor.' : 'Mapa público (OpenFreeMap).'}`);
-      void loadPrivacy();
-      void loadDevices();
-    } catch (e) {
-      setStatus(e instanceof Error ? e.message : 'Falha');
-    }
-  };
-
   useEffect(() => {
-    hasAiKey()
-      .then(setAiKeySaved)
-      .catch(() => setAiKeySaved(false));
-    void test();
-    // Testa a conexão uma vez ao abrir.
+    void loadPrivacy();
+    void loadDevices();
+    // Lê privacidade e aparelhos uma vez ao abrir; a troca de servidor recarrega no efeito abaixo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Outro servidor, escolhido na área de desenvolvedor: as confirmações e listas eram do anterior.
+  const apiUrl = normalizeApiUrl(s.apiUrl);
+  const shownServer = useRef(apiUrl);
+  useEffect(() => {
+    if (shownServer.current === apiUrl) return;
+    shownServer.current = apiUrl;
+    setDeleteState('idle');
+    setDeleteMsg(null);
+    setExportResult(null);
+    setDeviceConfirm(null);
+    setDeviceMsg(null);
+    devicesGen.current++;
+    setDevices(null);
+    void loadPrivacy();
+    void loadDevices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiUrl]);
 
   // A identidade mudou (dados apagados, saída ou token revogado em outro aparelho): a lista era do usuário antigo.
   const shownIdentity = useRef(s.userId);
@@ -247,81 +183,6 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: t.bg }} contentContainerStyle={styles.content}>
-      <Card style={{ gap: 10 }}>
-        <T variant="title">Servidor</T>
-        <TextInput
-          value={url}
-          onChangeText={setUrl}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          placeholder={DEFAULT_API_URL}
-          placeholderTextColor={t.textMuted}
-          style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt }]}
-          accessibilityLabel="URL da API"
-        />
-        <Button label="Salvar e testar" kind="secondary" icon="lan-connect" onPress={() => void test()} />
-        {status ? <T variant="caption">{status}</T> : null}
-      </Card>
-
-      <Card style={{ gap: 10 }}>
-        <T variant="title">IA do copiloto</T>
-        <View style={styles.chips}>
-          <Chip label="Do servidor" selected={aiProvider === null} onPress={() => pickAiProvider(null)} />
-          {AI_PROVIDERS.map((p) => (
-            <Chip key={p} label={AI_INFO[p].label} selected={aiProvider === p} onPress={() => pickAiProvider(p)} />
-          ))}
-        </View>
-        {aiProvider ? (
-          <>
-            <TextInput
-              value={aiModel}
-              onChangeText={setAiModel}
-              placeholder={AI_INFO[aiProvider].modelHint}
-              placeholderTextColor={t.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt }]}
-              accessibilityLabel="Modelo de IA"
-            />
-            <TextInput
-              value={aiKeyDraft}
-              onChangeText={setAiKeyDraft}
-              placeholder={keyKept ? 'Chave salva. Cole outra para trocar.' : `Chave (${AI_INFO[aiProvider].keyHint})`}
-              placeholderTextColor={t.textMuted}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="off"
-              importantForAutofill="no"
-              style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt }]}
-              accessibilityLabel="Chave de IA"
-            />
-            <T variant="caption">
-              A chave fica só neste aparelho. O app a manda ao servidor acima, por HTTPS, apenas nas chamadas de IA. O servidor a repassa{' '}
-              {AI_INFO[aiProvider].to} e não a guarda nem registra em log.
-            </T>
-            {aiKeyInBrowser() ? (
-              <T variant="caption" color={t.warning}>
-                No navegador não há cofre de chaves: a chave fica no armazenamento local deste site, e quem usar este navegador consegue lê-la.
-              </T>
-            ) : null}
-            {serverByok && !serverByok.includes(aiProvider) ? (
-              <T variant="caption" color={t.danger}>
-                Este servidor não aceita chave própria {AI_INFO[aiProvider].of}. Atualize a API ou use a IA do servidor.
-              </T>
-            ) : null}
-          </>
-        ) : (
-          <T variant="caption">O copiloto usa a IA configurada no servidor. Sem IA no servidor, ele segue por regras.</T>
-        )}
-        <Button label="Salvar IA" kind="secondary" icon="key-variant" loading={aiBusy} onPress={() => void saveAiChoice()} />
-        {aiKeySaved ? (
-          <Button label="Remover chave deste aparelho" kind="danger" icon="key-remove" disabled={aiBusy} onPress={() => void removeAiKey()} />
-        ) : null}
-        {aiMsg ? <T variant="caption">{aiMsg}</T> : null}
-      </Card>
-
       <Card style={{ gap: 14 }}>
         <T variant="title">Navegação</T>
         {row('Instruções por voz', s.voice, (v) => s.set({ voice: v }))}
@@ -411,20 +272,15 @@ export default function SettingsScreen() {
         </View>
       </Card>
 
-      <Card style={{ gap: 8 }}>
-        <T variant="title">Identificador deste aparelho</T>
-        <T variant="caption" style={{ fontFamily: 'monospace' }} color={t.text}>
-          {userId}
-        </T>
-        <T variant="caption">
-          Seu histórico de aprendizado fica associado a este id no servidor. Para ver o aprendizado sem dirigir, gere viagens de demonstração:
-        </T>
-        <T variant="caption" style={{ fontFamily: 'monospace' }} color={t.learn}>
-          bun run seed --user {userId}
-        </T>
-      </Card>
+      {s.devMode ? (
+        <Card style={{ gap: 10 }}>
+          <T variant="title">Área de desenvolvedor</T>
+          <T variant="caption">Servidor, IA própria, detalhes do update e limites do servidor.</T>
+          <Button label="Abrir área de desenvolvedor" kind="secondary" icon="code-tags" onPress={() => router.push('/developer')} />
+        </Card>
+      ) : null}
 
-      <AboutCard />
+      <AboutCard onVersionPress={versionTap} hint={devHint} />
 
       <T variant="caption" style={{ textAlign: 'center' }}>
         Mapas © OpenStreetMap e OpenFreeMap · Rotas Valhalla · Busca Photon · Clima Open-Meteo
@@ -437,5 +293,4 @@ const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, maxWidth: 640, width: '100%', alignSelf: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  input: { height: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 15 },
 });

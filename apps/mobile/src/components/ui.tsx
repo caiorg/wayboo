@@ -1,6 +1,18 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ComponentProps, ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type StyleProp,
+  type TextInputProps,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import { useTheme, type Theme } from '@/lib/theme';
 
 export type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -27,17 +39,20 @@ export function T({
   color,
   style,
   numberOfLines,
+  selectable,
 }: {
   children: ReactNode;
   variant?: 'display' | 'title' | 'body' | 'caption' | 'label';
   color?: string;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
+  /** Toque longo copia o texto (ids, sementes). */
+  selectable?: boolean;
 }) {
   const t = useTheme();
   const v = VARIANTS[variant];
   return (
-    <Text numberOfLines={numberOfLines} style={[v, { color: color ?? (variant === 'caption' ? t.textMuted : t.text) }, style]}>
+    <Text numberOfLines={numberOfLines} selectable={selectable} style={[v, { color: color ?? (variant === 'caption' ? t.textMuted : t.text) }, style]}>
       {children}
     </Text>
   );
@@ -90,6 +105,19 @@ export function Button({
       {loading ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} color={fg} size={20} /> : null}
       <Text style={[styles.buttonText, { color: fg }]}>{label}</Text>
     </Pressable>
+  );
+}
+
+/** Campo de texto no estilo dos ajustes. `accessibilityLabel` é obrigatório: o placeholder some ao digitar. */
+export function Field({ style, ...props }: TextInputProps & { accessibilityLabel: string }) {
+  const t = useTheme();
+  return (
+    <TextInput
+      placeholderTextColor={t.textMuted}
+      autoCorrect={false}
+      {...props}
+      style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surfaceAlt }, style]}
+    />
   );
 }
 
@@ -160,6 +188,7 @@ export function Chip({ label, tone = 'neutral', icon, onPress, selected }: {
 const styles = StyleSheet.create({
   button: { height: 52, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 18 },
   buttonText: { fontSize: 16, fontWeight: '700' },
+  input: { height: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 15 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   chipText: { fontSize: 12, fontWeight: '700' },
 });

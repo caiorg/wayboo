@@ -170,7 +170,7 @@ describe('chave de IA do usuário no app', () => {
   });
 
   it('chave recusada pelo provedor chega como erro claro', async () => {
-    const message = 'A chave de IA foi recusada pela OpenAI. Confira a chave em Ajustes.';
+    const message = 'A chave de IA foi recusada pela OpenAI. Confira a chave na área de desenvolvedor do app.';
     vi.stubGlobal('fetch', fakeServer({ aiStatus: 422, aiError: message }).fetch);
     const m = await load();
     await m.saveAi(CHOICE, KEY);
@@ -201,7 +201,7 @@ describe('chave de IA do usuário no app', () => {
 
     const err = await m.api.narrative().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(m.AiKeyError);
-    expect((err as Error).message).toMatch(/Ajustes/);
+    expect((err as Error).message).toMatch(/área de desenvolvedor/);
     expect(server.sent.filter((s) => s.url.endsWith('/insights/narrative'))).toEqual([]);
   });
 
