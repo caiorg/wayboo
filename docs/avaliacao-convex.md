@@ -28,7 +28,7 @@ O Convex daria assinaturas reativas, cron e funções com transação sem códig
 | Consultas reativas | Alertas e o fator "Trânsito agora" atualizariam sem polling. É o único ganho visível no app hoje. |
 | Funções com transação | Já temos `transaction()` no SQLite. O ganho é zero. |
 | Agendamento | `crons.hourly` substituiria o `setInterval` de `server.ts`. Ganho pequeno. |
-| Auth | Não há provedor anônimo ou por aparelho na documentação do Convex Auth. O token de aparelho atual exigiria JWT próprio (RS256 ou ES256, com JWKS e `aud`). Mais trabalho, não menos. |
+| Auth | Há dois caminhos, e nenhum reduz trabalho. O Convex Auth v1 tem o provedor `Anonymous`, que cria usuário e sessão sem dado nenhum. O v2, a versão estável atual, não o lista, e o v1 recebe só correções de segurança. O próprio guia avisa que ele deixa qualquer cliente gravar no banco e sugere CAPTCHA, e a CLI do Convex Auth ainda não configura deployments self-hosted. Além disso, trocar de provedor criaria novas identidades: manter os usuários atuais (`legacyUserId`, `deleted_users`, revogação de aparelho) exigiria vinculação própria. O outro caminho é manter o token de aparelho e emitir JWT próprio (RS256 ou ES256, com JWKS e `aud`). |
 | Escala horizontal | Não é necessidade hoje: a API de teste roda no plano Free do Railway. |
 
 Os limites ajustáveis em tempo real da #225 não precisam de reatividade. O critério de aceite pede que a mudança valha "na próxima requisição", e uma leitura no SQLite a cada pedido já faz isso.
@@ -78,7 +78,7 @@ O próprio guia diz "Self hosting is not for everyone" e recomenda Postgres ou M
 | Retenção de `GPS_RETENTION_HOURS` | A rotina roda num cron. A versão apagada, porém, fica no log de documentos do Convex por um tempo. No Cloud, esse prazo não é publicado. No self-host, o `docker-compose.yml` do Convex define `DOCUMENT_RETENTION_DELAY` como 2 dias. Backups guardam cópias por 7 dias (manuais e diários) e 14 dias (semanais, no plano Professional). "Apagado 24 horas depois" passaria a ser "sai das tabelas em 24 horas e das cópias em até N dias". |
 | `DELETE /me` numa transação, com `deleted_users` | Precisa de exclusão paginada (ver acima). As cópias em backup e no log de documentos ficam pelo mesmo prazo da linha anterior. |
 | `GET /me/export` completo | Precisa de paginação, sem retrato consistente. |
-| Hash do token, sem PII | Vale, mas com JWT próprio assinado pelo servidor. |
+| Hash do token, sem PII | Vale com JWT próprio assinado pelo servidor. Com o `Anonymous` do Convex Auth v1, as sessões passam a ser do Convex Auth, e a lista de aparelhos e a revogação teriam de ser refeitas. |
 
 ## Encaixe técnico
 
@@ -114,7 +114,7 @@ O documento do Convex sobre tempo real diz que leituras em cache não pagam I/O,
 ## Esforço e riscos da migração
 
 - Reescrever `db.ts` (16 tabelas, 582 linhas) como schema e funções do Convex, e as 25 rotas de `app.ts` como funções do cliente ou HTTP actions. As HTTP actions só têm rota exata ou por prefixo, sem parâmetro de caminho.
-- Trocar o token de aparelho por JWT próprio com chave assimétrica e JWKS.
+- Trocar o token de aparelho por JWT próprio com chave assimétrica e JWKS, ou adotar o `Anonymous` do Convex Auth v1 e migrar as identidades e a revogação de aparelhos.
 - Trocar `apps/mobile/src/lib/api.ts` (383 linhas) pelo cliente do Convex e mudar a URL configurável em Ajustes.
 - Reescrever o self-host, `docs/privacidade.md` e os testes.
 - Migrar os dados do SQLite com `npx convex import`.
@@ -158,7 +158,8 @@ Consultadas em 2026-12-03.
 - Tempo real e cache: https://docs.convex.dev/realtime
 - OCC: https://docs.convex.dev/database/advanced/occ
 - Cron e agendamento: https://docs.convex.dev/scheduling/cron-jobs e https://docs.convex.dev/scheduling/scheduled-functions
-- Auth e JWT próprio: https://docs.convex.dev/auth e https://docs.convex.dev/auth/advanced/custom-jwt
+- Auth e JWT próprio: https://docs.convex.dev/auth, https://docs.convex.dev/auth/convex-auth e https://docs.convex.dev/auth/advanced/custom-jwt
+- Provedor anônimo (Convex Auth v1): https://labs.convex.dev/auth/api_reference/providers/Anonymous e https://labs.convex.dev/auth/config/anonymous
 - Cliente React e React Native: https://docs.convex.dev/client/react e https://docs.convex.dev/client/react-native
 - Testes: https://docs.convex.dev/testing/convex-test e https://docs.convex.dev/testing/convex-backend
 - Componente geoespacial: https://www.convex.dev/components/geospatial e https://github.com/get-convex/geospatial
