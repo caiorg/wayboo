@@ -31,7 +31,7 @@ const pune: GeocodeResult = {
   category: 'building:commercial',
   distanceM: 14_000_000,
   countryCode: 'IN',
-  area: 'Pune Maharashtra India',
+  area: ['Pune', 'Maharashtra', 'India'],
 };
 const ask = (text: string) => assistant('u1', text, UDI, TZ, () => {});
 
@@ -62,6 +62,12 @@ describe('assistente com destino longe', () => {
     geocode.mockResolvedValue([pune]);
     await expect(ask('me leva pro Sky Corporate Pune')).rejects.toThrow('planejou');
     expect(plan).toHaveBeenCalledWith('u1', expect.objectContaining({ destination: { lat: 18.55, lon: 73.9 } }), null);
+  });
+
+  it('cidade depois da vírgula continua no pedido e libera a rota', async () => {
+    geocode.mockResolvedValue([pune]);
+    await expect(ask('me leva pro Sky Corporate, Pune sem pedágio')).rejects.toThrow('planejou');
+    expect(geocode).toHaveBeenCalledWith('Sky Corporate, Pune', UDI, undefined, 10);
   });
 
   it('destino longe no mesmo país segue para a rota', async () => {

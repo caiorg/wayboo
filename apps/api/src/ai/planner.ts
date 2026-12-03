@@ -52,7 +52,9 @@ export function heuristicIntent(raw: string): Intent {
   if (!home && !work) {
     const m = /\b(?:para|pra|pro|at[eé]|ao|à|ir\s+(?:no|na|ao|à|para|pra))\s+(?:o\s+|a\s+)?(.+)$/.exec(raw.trim());
     query = (m?.[1] ?? raw)
-      .split(/\s*(?:,|\bsem\b|\bevitando\b|\bpassando\b|\bparando\b|\be\s+(?:chegar|sair|passar|parar)\b|\bchegando\b|\bsaindo\b|\bpelo caminho\b)\s*/i)[0]!
+      // Vírgula só corta antes de uma condição: "Rua Augusta, 1500" e "Sky Corporate, Pune" ficam inteiros.
+      .split(/\s*,?\s*(?:\bsem\b|\bevitando\b|\bpassando\b|\bparando\b|\be\s+(?:chegar|sair|passar|parar)\b|\bchegando\b|\bsaindo\b|\bpelo caminho\b)\s*/i)[0]!
+      .replace(/[\s,]+$/, '')
       .trim();
     if (!query) query = null;
   }

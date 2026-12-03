@@ -14,8 +14,8 @@ export interface GeocodeResult {
   distanceM?: number;
   /** Código ISO do país em maiúsculas ("BR"), quando o Photon informa. */
   countryCode?: string;
-  /** Bairro, cidade, estado e país, separados por espaço: o copiloto confere se o pedido citou onde o lugar fica. */
-  area?: string;
+  /** Bairro, cidade, estado e país: o copiloto confere se o pedido citou onde o lugar fica. */
+  area?: string[];
 }
 
 interface PhotonFeature {
@@ -44,6 +44,7 @@ const geocodeCache = ttlCache<PhotonFeature[]>(10 * 60_000);
 function toResult(f: PhotonFeature, housenumber?: string, near?: LatLon): GeocodeResult {
   const p = f.properties;
   const street = [p.street, p.housenumber].filter(Boolean).join(', ');
+  const area = [p.district, p.city, p.state, p.country].filter((v): v is string => typeof v === 'string' && v !== '');
   const distanceM = near ? Math.round(haversine([near.lon, near.lat], f.geometry.coordinates)) : undefined;
   const place = [p.district, p.city, p.state, distanceM !== undefined && distanceM > NEARBY_M ? p.country : null];
   // Busca por endereço com o número achado: o endereço vira o nome e o prédio vai para a legenda.
@@ -59,10 +60,9 @@ function toResult(f: PhotonFeature, housenumber?: string, near?: LatLon): Geocod
     lon: f.geometry.coordinates[0],
     category: p.osm_key && p.osm_value ? `${p.osm_key}:${p.osm_value}` : null,
     ...(distanceM !== undefined && { distanceM }),
-    ...(p.countrycode && { countryCode: p.countrycode.toUpperCase() }),
-    ...((p.district || p.city || p.state || p.country) && {
-      area: [p.district, p.city, p.state, p.country].filter(Boolean).join(' '),
-    }),
+    // O Photon não tem contrato: país fora do formato vira desconhecido em vez de derrubar a busca.
+    ...(typeof p.countrycode === 'string' && /^[a-z]{2}$/i.test(p.countrycode) && { countryCode: p.countrycode.toUpperCase() }),
+    ...(area.length && { area }),
   };
 }
 
@@ -258,15 +258,15 @@ export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: nu
 
 /**
  * O destino escolhido fica em outro país e o pedido não cita onde ele fica: "Sky Corporate" em Uberlândia não
- * pode virar rota para os EUA. Citar o bairro, a cidade, o estado ou o país ("London Heathrow Airport",
- * "Times Square Nova York"), ou pedir a própria cidade ("Buenos Aires"), deixa passar. Sem saber o país de
- * algum dos dois, deixa passar.
+ * pode virar rota para os EUA. Citar o nome inteiro do bairro, da cidade, do estado ou do país ("London Heathrow
+ * Airport", "Sky Corporate, Pune"), ou pedir a própria cidade ("Buenos Aires"), deixa passar. Parte do nome não
+ * conta: "United Bank" não cita "United States". Sem saber o país de algum dos dois, deixa passar.
  */
 export function foreignForLocalQuery(q: string, hit: GeocodeResult, homeCountry: string | null): boolean {
   if (!homeCountry || !hit.countryCode || hit.countryCode === homeCountry) return false;
   if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) return false;
-  const area = new Set(norm(hit.area ?? '').split(' '));
-  return !queryWords(q).some((w) => area.has(w));
+  const text = ` ${norm(q)} `;
+  return !(hit.area ?? []).some((a) => norm(a) !== '' && text.includes(` ${norm(a)} `));
 }
 
 const countryCache = ttlCache<string | null>(24 * 60 * 60_000, 5000);
