@@ -9,7 +9,7 @@ Recomendação: não adotar. Prioridade sugerida: Low.
 O Convex daria assinaturas reativas, cron e funções com transação sem código de infraestrutura. Para o Wayboo, isso resolve pouco. O único ponto com atualização periódica no app é a lista de alertas, que hoje faz polling a cada 60 s. Em troca, a migração quebraria três coisas que o projeto já tem:
 
 1. A promessa do self-host de que nada sai da máquina passa a depender de desligar o beacon, de um segundo backend e de um passo de deploy de funções com a CLI do Convex.
-2. As garantias de `docs/privacidade.md` ("apagado 24 horas depois", exclusão numa transação, exportação completa) deixam de valer como estão escritas.
+2. As garantias de `docs/privacidade.md` (rastro apagado `GPS_RETENTION_HOURS` horas depois do fim da viagem, exclusão numa transação, exportação completa) deixam de valer como estão escritas.
 3. No Convex Cloud, os dados iriam para a região escolhida (EUA, Irlanda, Austrália ou Canadá). Nenhuma fica na América do Sul, e o DPA não cita a LGPD.
 
 ## Como o backend funciona hoje
@@ -25,7 +25,7 @@ O Convex daria assinaturas reativas, cron e funções com transação sem códig
 
 | Recurso | Ganho no Wayboo |
 | --- | --- |
-| Consultas reativas | Alertas e o fator "Trânsito agora" atualizariam sem polling. É o único ganho visível no app hoje. |
+| Consultas reativas | Alertas e o fator "Trânsito agora" atualizariam sem polling. É o único ganho visível no app hoje. A assinatura só roda de novo quando há escrita no banco. Um alerta que expira e o peso do ao vivo que cai com o tempo mudam sem escrita, então seria preciso também passar o tempo como argumento arredondado ou gravar a expiração com uma função agendada. |
 | Funções com transação | Já temos `transaction()` no SQLite. O ganho é zero. |
 | Agendamento | `crons.hourly` substituiria o `setInterval` de `server.ts`. Ganho pequeno. |
 | Auth | Há dois caminhos, e nenhum reduz trabalho. O Convex Auth v1 tem o provedor `Anonymous`, que cria usuário e sessão sem dado nenhum. O v2, a versão estável atual, não o lista, e o v1 recebe só correções de segurança. O próprio guia avisa que ele deixa qualquer cliente gravar no banco e sugere CAPTCHA, e a CLI do Convex Auth ainda não configura deployments self-hosted. Além disso, trocar de provedor criaria novas identidades: manter os usuários atuais (`legacyUserId`, `deleted_users`, revogação de aparelho) exigiria vinculação própria. O outro caminho é manter o token de aparelho e emitir JWT próprio (RS256 ou ES256, com JWKS e `aud`). |
@@ -35,7 +35,7 @@ Os limites ajustáveis em tempo real da #225 não precisam de reatividade. O cri
 
 ## O que pioraria
 
-- O runtime padrão de queries e mutations tem só alguns módulos do Node, sem `fetch`. `Date.now()` fica congelado e `Math.random` tem semente fixa. O planejamento chama Valhalla, Open-Meteo e o provedor de IA, então viraria action, com `runQuery` e `runMutation` separados e sem uma transação única.
+- O runtime padrão de queries e mutations tem só alguns módulos do Node, sem `fetch`. `Date.now()` fica congelado durante cada execução, e `Math.random` usa semente do Convex para a função ser determinística. O planejamento chama Valhalla, Open-Meteo e o provedor de IA, então viraria action, com `runQuery` e `runMutation` separados e sem uma transação única.
 - Query e mutation têm 1 s de código do usuário. As transações têm limites de 32.000 documentos lidos, 16.000 escritos e 4.096 intervalos de índice.
 - Os intervalos de índice pesam no plano. Cada trecho vira um intervalo para o usuário, outro para o agregado e outro para o ao vivo. Por dedução, um plano com mais de cerca de 1.300 trechos somando as alternativas passa de 4.096 e precisaria ser dividido. Não medimos quantos trechos tem uma rota longa.
 - `DELETE /me` numa mutation passaria de 16.000 escritas para um usuário com muitas linhas em `stats`. A exclusão teria de ser paginada em várias mutations agendadas, e a gravação em `deleted_users` precisaria vir primeiro. Hoje é uma transação só (`deleteUserData`).
@@ -75,7 +75,7 @@ O próprio guia diz "Self hosting is not for everyone" e recomenda Postgres ou M
 | Regra (`docs/privacidade.md`) | No Convex |
 | --- | --- |
 | k-anonimato do ao vivo (`LIVE_TRAFFIC_MIN_USERS`, quem consulta fica fora) | Vale. `aggregateLive` é TypeScript puro em `packages/core` e roda numa query. |
-| Retenção de `GPS_RETENTION_HOURS` | A rotina roda num cron. A versão apagada, porém, fica no log de documentos do Convex por um tempo. No Cloud, esse prazo não é publicado. No self-host, o `docker-compose.yml` do Convex define `DOCUMENT_RETENTION_DELAY` como 2 dias. Backups guardam cópias por 7 dias (manuais e diários) e 14 dias (semanais, no plano Professional). "Apagado 24 horas depois" passaria a ser "sai das tabelas em 24 horas e das cópias em até N dias". |
+| Retenção de `GPS_RETENTION_HOURS` | A rotina roda num cron. A versão apagada, porém, fica no log de documentos do Convex por um tempo. No Cloud, esse prazo não é publicado. No self-host, o `docker-compose.yml` do Convex define `DOCUMENT_RETENTION_DELAY` como 2 dias. Backups guardam cópias por 7 dias (manuais e diários) e 14 dias (semanais, no plano Professional). O prazo de hoje (`GPS_RETENTION_HOURS` depois do fim ou do abandono da viagem, na rodada de limpeza seguinte) passaria a valer só para as tabelas. As cópias sairiam em até N dias. |
 | `DELETE /me` numa transação, com `deleted_users` | Precisa de exclusão paginada (ver acima). As cópias em backup e no log de documentos ficam pelo mesmo prazo da linha anterior. |
 | `GET /me/export` completo | Precisa de paginação, sem retrato consistente. |
 | Hash do token, sem PII | Vale com JWT próprio assinado pelo servidor. Com o `Anonymous` do Convex Auth v1, as sessões passam a ser do Convex Auth, e a lista de aparelhos e a revogação teriam de ser refeitas. |
