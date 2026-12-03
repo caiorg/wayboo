@@ -73,7 +73,7 @@ const SimOptionsSchema = z.object({
   api: z.url({ protocol: /^https?$/ }),
   from: z.string().transform((v, ctx) => coord(v, ctx)),
   to: z.string().transform((v, ctx) => coord(v, ctx)),
-  // A API nunca publica um trecho com um só usuário (`LIVE_TRAFFIC_MIN_USERS` vai de 2 para cima).
+  // A API nunca publica um trecho com um só usuário (o mínimo `liveTrafficMinUsers` tem piso 2).
   users: z.coerce.number<string>().int().min(2),
   minutes: z.coerce.number<string>().positive(),
   // Com 1 ou menos, o trecho não aparece lento.

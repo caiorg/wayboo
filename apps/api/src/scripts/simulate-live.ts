@@ -6,8 +6,8 @@
  *     [--slowdown 2.5] [--tz America/Sao_Paulo] [--state .simulate-live.json]
  *   bun run simulate-live --cleanup [--state .simulate-live.json]
  *
- * A API só publica um trecho com `LIVE_TRAFFIC_MIN_USERS` usuários (padrão 3, mínimo 2). Com `--users 2`, o servidor
- * precisa de `LIVE_TRAFFIC_MIN_USERS=2`, o que só serve em servidor de teste (ver docs/privacidade.md).
+ * A API só publica um trecho com o mínimo de usuários (`liveTrafficMinUsers`, padrão 3, piso 2). Com `--users 2`, o
+ * servidor precisa do mínimo em 2, o que só serve em servidor de teste (ver docs/privacidade.md).
  * Os tokens dos usuários criados ficam no arquivo de `--state`, e `--cleanup` apaga tudo deles pela API (`DELETE /me`).
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -78,7 +78,7 @@ async function cleanup(): Promise<void> {
 async function simulate(): Promise<void> {
   const { api: apiUrl, from, to, users, minutes, slowdown, tz } = parseSimOptions(values);
   if (users < LIVE_MIN_USERS) {
-    console.warn(`Com ${users} usuários, o servidor precisa de LIVE_TRAFFIC_MIN_USERS=${users} (só em servidor de teste).`);
+    console.warn(`Com ${users} usuários, o servidor precisa do mínimo em ${users} (LIVE_TRAFFIC_MIN_USERS ou liveTrafficMinUsers na área de desenvolvedor; só em servidor de teste).`);
   }
   const state: SimState = { api: apiUrl, users: [] };
   try {
