@@ -193,7 +193,7 @@ export function SearchPanel({
               <View style={{ flex: 1 }}>
                 <T numberOfLines={1}>{r.name}</T>
                 {r.label || r.distanceM !== undefined ? (
-                  <T variant="caption" numberOfLines={far(r) ? 2 : 1}>
+                  <T variant="caption" numberOfLines={far(r) ? undefined : 1}>
                     {[r.distanceM !== undefined ? formatDistancePtBR(r.distanceM) : null, r.label].filter(Boolean).join(' · ')}
                   </T>
                 ) : null}

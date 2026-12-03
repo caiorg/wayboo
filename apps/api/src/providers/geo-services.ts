@@ -268,10 +268,10 @@ const countryNames = new Intl.DisplayNames(['pt-BR'], { type: 'region' });
 export function foreignForLocalQuery(q: string, hit: GeocodeResult, homeCountry: string | null): boolean {
   if (!homeCountry || !hit.countryCode || hit.countryCode === homeCountry) return false;
   if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) {
-    // O nome vem no idioma local ("London" para "Londres"); só barra quando o pedido é parte do nome.
+    // O nome vem no idioma local ("London" para "Londres"); só barra quando o pedido é parte do nome ("Sant", "Santa").
     const words = queryWords(q);
     const name = queryWords(hit.name);
-    if (!(words.length < name.length && words.every((w) => name.includes(w)))) return false;
+    if (!coversPrefix(words, hit.name) || name.every((n) => words.includes(n))) return false;
   }
   const text = ` ${norm(q)} `;
   const places = [...(hit.area ?? []), countryNames.of(hit.countryCode) ?? ''];

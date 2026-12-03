@@ -317,6 +317,7 @@ describe('foreignForLocalQuery', () => {
   it('pedido que é só parte do nome da cidade não passa', () => {
     const sm: GeocodeResult = { ...sky, name: 'Santa Maria', label: 'Bulacan · Philippines', category: 'place:town', countryCode: 'PH', area: ['Bulacan', 'Philippines'] };
     expect(foreignForLocalQuery('Santa', sm, 'BR')).toBe(true);
+    expect(foreignForLocalQuery('Sant', sm, 'BR')).toBe(true);
     expect(foreignForLocalQuery('Santa Maria', sm, 'BR')).toBe(false);
   });
 
