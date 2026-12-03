@@ -21,7 +21,7 @@ vi.mock('react-native', () => ({
   },
 }));
 
-const { LIST_GAP, LIST_MIN_HEIGHT, listMaxHeight, subscribeHardwareBack, subscribeKeyboardTop } = await import('../src/lib/searchPanel');
+const { LIST_GAP, listMaxHeight, subscribeCloseKeys, subscribeKeyboardTop } = await import('../src/lib/searchPanel');
 
 beforeEach(() => {
   keyboard.clear();
@@ -43,8 +43,9 @@ describe('listMaxHeight', () => {
     expect(listMaxHeight(360, 380, 86, 0)).toBe(360 - 86 - LIST_GAP);
   });
 
-  it('com pouco espaço, mantém uma altura mínima rolável', () => {
-    expect(listMaxHeight(400, 150, 86, 0)).toBe(LIST_MIN_HEIGHT);
+  it('com pouco espaço, encolhe sem passar por trás do teclado', () => {
+    expect(listMaxHeight(400, 150, 86, 0)).toBe(150 - 86 - LIST_GAP);
+    expect(listMaxHeight(400, 80, 86, 0)).toBe(0);
   });
 });
 
@@ -60,19 +61,37 @@ describe('subscribeKeyboardTop', () => {
   });
 });
 
-describe('subscribeHardwareBack', () => {
+describe('subscribeCloseKeys', () => {
   it('no Android, o voltar chama o callback e não sai da tela', () => {
-    const onBack = vi.fn();
-    const off = subscribeHardwareBack(onBack);
+    const onClose = vi.fn();
+    const off = subscribeCloseKeys(onClose);
     expect(back.get('hardwareBackPress')?.()).toBe(true);
-    expect(onBack).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
     off();
     expect(back.size).toBe(0);
   });
 
-  it('fora do Android não registra nada', () => {
+  it('na web, Esc em qualquer lugar da página fecha; outras teclas não', () => {
     platform.OS = 'web';
-    subscribeHardwareBack(vi.fn())();
+    const keys = new Map<string, (e: { key: string }) => void>();
+    vi.stubGlobal('document', {
+      addEventListener: (name: string, fn: (e: { key: string }) => void) => keys.set(name, fn),
+      removeEventListener: (name: string) => keys.delete(name),
+    });
+    const onClose = vi.fn();
+    const off = subscribeCloseKeys(onClose);
+    keys.get('keydown')?.({ key: 'Tab' });
+    keys.get('keydown')?.({ key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    off();
+    expect(keys.size).toBe(0);
+    expect(back.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('no iOS não registra nada', () => {
+    platform.OS = 'ios';
+    subscribeCloseKeys(vi.fn())();
     expect(back.size).toBe(0);
   });
 });

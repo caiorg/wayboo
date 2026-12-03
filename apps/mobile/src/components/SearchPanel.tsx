@@ -3,7 +3,7 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, type GeocodeResult } from '@/lib/api';
-import { listMaxHeight, subscribeHardwareBack, subscribeKeyboardTop } from '@/lib/searchPanel';
+import { listMaxHeight, subscribeCloseKeys, subscribeKeyboardTop } from '@/lib/searchPanel';
 import { useTheme } from '@/lib/theme';
 import { Icon, shadow, T } from './ui';
 
@@ -52,7 +52,7 @@ export function SearchPanel({
 
   // Fechado por qualquer caminho, inclusive pelo fundo da tela: tira o foco do campo e recolhe o teclado.
   useEffect(() => {
-    if (open) return subscribeHardwareBack(() => onOpenChange(false));
+    if (open) return subscribeCloseKeys(() => onOpenChange(false));
     if (input.current?.isFocused()) input.current.blur();
     Keyboard.dismiss();
   }, [open, onOpenChange]);
@@ -119,7 +119,6 @@ export function SearchPanel({
           value={q}
           onChangeText={setQ}
           onFocus={() => onOpenChange(true)}
-          onKeyPress={(e) => e.nativeEvent.key === 'Escape' && close()}
           onSubmitEditing={() => (results[0] && !NATURAL.test(q) ? pick(results[0]) : ask())}
           placeholder="Para onde?"
           placeholderTextColor={t.textMuted}
@@ -129,7 +128,7 @@ export function SearchPanel({
         />
         {loading || busy ? <ActivityIndicator color={t.primary} /> : null}
         {q ? (
-          <Pressable accessibilityLabel="Limpar busca" onPress={() => setQ('')} hitSlop={8}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Limpar busca" onPress={() => setQ('')} hitSlop={8}>
             <Icon name="close-circle" color={t.textMuted} size={20} />
           </Pressable>
         ) : null}
