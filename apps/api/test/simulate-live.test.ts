@@ -7,11 +7,12 @@ import {
   apiClient,
   BACKFILL_MAX_MS,
   cleanupUsers,
-  createUser,
+  enableOptIn,
   firstLapStart,
   joinCoordArgs,
   lapSamples,
   parseLatLon,
+  registerUser,
   SAMPLE_STEP_S,
   seededRandom,
   SimDriver,
@@ -163,11 +164,16 @@ describe('simulate-live contra a API', () => {
   it('3 motoristas publicam o trecho lento no primeiro envio, e --cleanup apaga tudo deles', async () => {
     const api = apiClient(`${base}/`);
     const drivers: SimDriver[] = [];
-    for (let i = 0; i < 3; i++) drivers.push(await SimDriver.create(api, await createUser(api), opts(i + 1), drivers[0]?.route));
+    const newUser = async () => {
+      const user = await registerUser(api);
+      await enableOptIn(api, user);
+      return user;
+    };
+    for (let i = 0; i < 3; i++) drivers.push(await SimDriver.create(api, await newUser(), opts(i + 1), drivers[0]?.route));
     const now = Date.now();
     for (const d of drivers) expect(await d.tick(now)).toBeGreaterThan(100);
 
-    const observer = await createUser(api);
+    const observer = await registerUser(api);
     const p = await api<PlanResponse>(observer.token, 'POST', '/plan', { origin: opts(0).from, destination: opts(0).to, timeZone: TZ });
     const eta = p.routes[0]!.eta;
     expect(eta.liveShare).toBeGreaterThan(0);

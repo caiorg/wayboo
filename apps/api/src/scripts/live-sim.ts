@@ -92,12 +92,16 @@ export function apiClient(baseUrl: string, fetchImpl: typeof fetch = fetch): Api
   };
 }
 
-/** Registra um aparelho novo, como o app no primeiro uso, e liga o opt-in do trânsito ao vivo. */
-export async function createUser(api: Api): Promise<SimUser> {
+/** Registra um aparelho novo, como o app no primeiro uso. Guarde o token antes de outra chamada, para o cleanup alcançá-lo. */
+export async function registerUser(api: Api): Promise<SimUser> {
   const token = randomBytes(32).toString('base64url');
   const { userId } = await api<{ userId: string }>(null, 'POST', '/auth/device', { token });
-  await api(token, 'PUT', '/privacy', { shareCrowd: true });
   return { userId, token };
+}
+
+/** Liga o opt-in do trânsito ao vivo. */
+export async function enableOptIn(api: Api, user: SimUser): Promise<void> {
+  await api(user.token, 'PUT', '/privacy', { shareCrowd: true });
 }
 
 const segKeys = (r: Route) => r.segments.map((s) => s.key).join('|');

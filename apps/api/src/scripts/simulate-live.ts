@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { LIVE_MIN_USERS } from '@wayboo/core';
-import { apiClient, cleanupUsers, createUser, joinCoordArgs, parseLatLon, seededRandom, SimDriver, type SimUser } from './live-sim';
+import { apiClient, cleanupUsers, enableOptIn, joinCoordArgs, parseLatLon, seededRandom, registerUser, SimDriver, type SimUser } from './live-sim';
 
 const { values } = parseArgs({
   args: joinCoordArgs(process.argv.slice(2)),
@@ -79,9 +79,10 @@ async function simulate(): Promise<void> {
   const state: State = { api: values.api, users: [] };
   const drivers: SimDriver[] = [];
   for (let i = 0; i < users; i++) {
-    const user = await createUser(api);
+    const user = await registerUser(api);
     state.users.push(user);
     writeState(state);
+    await enableOptIn(api, user);
     drivers.push(await SimDriver.create(api, user, { from, to, timeZone: values.tz!, slowdown, random: seededRandom(i + 1) }, drivers[0]?.route));
   }
   const route = drivers[0]!.route;
