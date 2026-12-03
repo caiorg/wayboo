@@ -39,7 +39,7 @@ Os limites ajustáveis em tempo real da #225 não precisam de reatividade. O cri
 - Query e mutation têm 1 s de código do usuário. As transações têm limites de 32.000 documentos lidos, 16.000 escritos e 4.096 intervalos de índice.
 - Os intervalos de índice pesam no plano. Cada trecho vira um intervalo para o usuário, outro para o agregado e outro para o ao vivo. Por dedução, um plano com mais de cerca de 1.300 trechos somando as alternativas passa de 4.096 e precisaria ser dividido. Não medimos quantos trechos tem uma rota longa.
 - `DELETE /me` numa mutation passaria de 16.000 escritas para um usuário com muitas linhas em `stats`. A exclusão teria de ser paginada em várias mutations agendadas, e a gravação em `deleted_users` precisaria vir primeiro. Hoje é uma transação só (`deleteUserData`).
-- `GET /me/export` teria o mesmo problema com o limite de leitura (16 MiB e 32.000 documentos por query). A exportação viraria uma action que junta páginas, sem um retrato consistente.
+- `GET /me/export` teria o mesmo problema com o limite de leitura (16 MiB e 32.000 documentos por query). A exportação viraria uma action que junta páginas, sem um retrato consistente. O retorno de uma action também é limitado a 16 MiB. Uma HTTP action pode responder até 100 MiB, com streaming. Exportações maiores precisariam sair em partes.
 - Índices aceitam só um intervalo, depois das igualdades. A caixa de alertas não cabe num índice composto de latitude e longitude. A saída seria o componente geoespacial, que o próprio README chama de beta, ou um campo de geohash.
 
 ## Self-host
@@ -75,7 +75,7 @@ O próprio guia diz "Self hosting is not for everyone" e recomenda Postgres ou M
 | Regra (`docs/privacidade.md`) | No Convex |
 | --- | --- |
 | k-anonimato do ao vivo (`LIVE_TRAFFIC_MIN_USERS`, quem consulta fica fora) | Vale. `aggregateLive` é TypeScript puro em `packages/core` e roda numa query. |
-| Retenção de `GPS_RETENTION_HOURS` | A rotina roda num cron. A versão apagada, porém, fica no log de documentos do Convex por um tempo. No Cloud, esse prazo não é publicado. No self-host, o `docker-compose.yml` do Convex define `DOCUMENT_RETENTION_DELAY` como 2 dias. Backups guardam cópias por 7 dias (manuais e diários) e 14 dias (semanais, no plano Professional). O prazo de hoje (`GPS_RETENTION_HOURS` depois do fim ou do abandono da viagem, na rodada de limpeza seguinte) passaria a valer só para as tabelas. As cópias sairiam em até N dias. |
+| Retenção de `GPS_RETENTION_HOURS` | A rotina roda num cron. A versão apagada, porém, fica no log de documentos do Convex por um tempo. No Cloud, esse prazo não é publicado. No self-host, o `docker-compose.yml` do Convex define `DOCUMENT_RETENTION_DELAY` como 2 dias. Os backups guardados pelo Convex ficam 7 dias (manuais e diários) ou 14 dias (semanais, no plano Professional). Um backup baixado fica fora desse prazo. O prazo de hoje (`GPS_RETENTION_HOURS` depois do fim ou do abandono da viagem, na rodada de limpeza seguinte) passaria a valer só para as tabelas. No Cloud, o prazo do log de documentos é desconhecido. |
 | `DELETE /me` numa transação, com `deleted_users` | Precisa de exclusão paginada (ver acima). As cópias em backup e no log de documentos ficam pelo mesmo prazo da linha anterior. |
 | `GET /me/export` completo | Precisa de paginação, sem retrato consistente. |
 | Hash do token, sem PII | Vale com JWT próprio assinado pelo servidor. Com o `Anonymous` do Convex Auth v1, as sessões passam a ser do Convex Auth, e a lista de aparelhos e a revogação teriam de ser refeitas. |
