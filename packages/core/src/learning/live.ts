@@ -99,11 +99,15 @@ export function aggregateLive(observations: LiveObservation[], now: number, minU
   return out;
 }
 
+/** Validade (0..1) da medida de `at` para um trecho alcançado em `entryAt`: cai linearmente até zero no horizonte. */
+export function liveFade(entryAt: number, at: number): number {
+  return Math.max(0, 1 - Math.abs(entryAt - at) / LIVE_HORIZON_MS);
+}
+
 /**
  * Fração (0..1) do caminho entre o histórico e o ao vivo para um trecho alcançado em `entryAt`:
  * `mean = hist + alpha · (live.mean − hist)`.
  */
 export function liveAlpha(live: LiveSegment, entryAt: number, at: number): number {
-  const fade = 1 - Math.abs(entryAt - at) / LIVE_HORIZON_MS;
-  return fade <= 0 ? 0 : (fade * live.w) / (live.w + LIVE_PRIOR_K);
+  return (liveFade(entryAt, at) * live.w) / (live.w + LIVE_PRIOR_K);
 }

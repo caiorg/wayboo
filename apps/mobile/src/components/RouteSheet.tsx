@@ -7,7 +7,7 @@ import { Button, Card, Chip, Icon, T } from './ui';
 const clock = (epoch: number) => new Date(epoch).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 const LEVEL: Record<PlanResponse['learningLevel'], { label: string; tone: 'neutral' | 'learn' }> = {
-  nenhum: { label: 'ETA do roteador', tone: 'neutral' },
+  nenhum: { label: 'Sem dados de trânsito', tone: 'neutral' },
   inicial: { label: 'Aprendendo seu trajeto', tone: 'learn' },
   bom: { label: 'ETA aprendido', tone: 'learn' },
   alto: { label: 'ETA aprendido · alta confiança', tone: 'learn' },

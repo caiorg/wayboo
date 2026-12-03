@@ -296,7 +296,8 @@ export function evaluatePlan(
     reason: explain(planned, recommendedIndex, weights),
     context: { ...baseCtx, weather },
     departures,
-    learningLevel: conf < 0.05 ? 'nenhum' : conf < 0.3 ? 'inicial' : conf < 0.7 ? 'bom' : 'alto',
+    // `nenhum` só sem histórico e sem ao vivo: o app mostra "Sem dados de trânsito".
+    learningLevel: conf < 0.05 && rec.eta.liveShare === 0 ? 'nenhum' : conf < 0.3 ? 'inicial' : conf < 0.7 ? 'bom' : 'alto',
     holidayRegion: region,
   };
   // Usuário apagado durante o planejamento. 409, não 401: com 401 o app registraria o aparelho e repetiria o pedido.

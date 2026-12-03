@@ -120,6 +120,8 @@ export interface EtaEstimate {
   baseDurationS: number;
   /** 0..1, cresce com a quantidade de observações próprias nos trechos da rota. */
   confidence: number;
+  /** 0..1, fração da duração prevista em trechos com trânsito ao vivo, pesada pela validade da medida. Zero sem ao vivo. */
+  liveShare: number;
   factors: EtaFactor[];
   /** Duração prevista por trecho, na mesma ordem de route.segments. */
   segmentDurationsS: number[];
