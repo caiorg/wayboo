@@ -326,6 +326,9 @@ async function reroute(fix: NavFix) {
   if (!s.plan || s.rerouting) return;
   const gen = sessionGen;
   lastRerouteAt = Date.now();
+  // Percorrido até a origem da rota nova: o trecho na rota atual e o desvio até este fix. Capturado antes das
+  // chamadas, porque os fixes que chegam durante elas avançam o percorrido e limpam o desvio se o carro voltar à rota.
+  const before = appendPath(s.trail?.traveled ?? traveledBefore, detour.map((d) => d.at));
   useNavSession.setState({ rerouting: true });
   speak('Recalculando rota');
   try {
@@ -343,10 +346,7 @@ async function reroute(fix: NavFix) {
       segmentDurationsS: chosen.eta.segmentDurationsS,
       speedWarnings: navigator?.speedWarnings(),
     });
-    // O percorrido na rota anterior para no último ponto dentro dela; o desvio liga esse ponto à origem da nova.
-    // Os fixes depois do recálculo já estão na rota nova.
-    const done = useNavSession.getState().trail?.traveled ?? traveledBefore;
-    const trail = trailFor(chosen.route, appendPath(done, detour.filter((d) => d.t <= fix.t).map((d) => d.at)));
+    const trail = trailFor(chosen.route, before);
     useNavSession.setState({ route: chosen.route, trail, plan: { ...next, destination: s.plan.destination }, rerouting: false, error: null });
     void persistTrip();
   } catch (e) {

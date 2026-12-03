@@ -804,6 +804,26 @@ describe('navegação sem rede', () => {
     expect(JSON.parse(mocks.async.get(TRIP_KEY)!).traveled).toEqual(before);
   });
 
+  it('voltar à rota anterior durante o recálculo não muda o percorrido até a origem da rota nova', async () => {
+    const next = { ...plan, planId: 'p2', recommendedIndex: 0, routes: [{ route: { id: 'r2', geometry: R2 }, eta: { segmentDurationsS: [] }, alerts: [] }] };
+    let resolve!: (r: PlanResponse) => void;
+    vi.mocked(api.plan).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    await startNavigation(plan, 0, false);
+    mocks.alongM = 500;
+    useLocationStore.setState({ fix: { t: 1, lat: -23.5, lon: -46.5951 } });
+    const reached = useNavSession.getState().trail!.traveled.at(-1)!;
+    mocks.offRoute = true;
+    useLocationStore.setState({ fix: { t: 2, lat: -23.4975, lon: -46.595 } });
+    // Durante o recálculo, o carro volta à rota anterior e avança nela.
+    mocks.offRoute = false;
+    mocks.alongM = 800;
+    useLocationStore.setState({ fix: { t: 3, lat: -23.5, lon: -46.5925 } });
+    resolve(next as unknown as PlanResponse);
+    await settle();
+    await settle();
+    expect(useNavSession.getState().trail!.traveled).toEqual([R0[0], reached, [-46.595, -23.4975], R2[0]]);
+  });
+
   it('retoma com o trecho percorrido antes do recálculo', async () => {
     const traveled: [number, number][] = [R0[0]!, [-46.595, -23.495]];
     await saveActiveTrip({ savedAt: Date.now(), apiUrl: 'https://api.wayboo.app', plan, routeIndex: 0, stops: [], tripId: 't9', buffer: [], traveled });
