@@ -380,7 +380,8 @@ export default function MapScreen() {
       mergeAlerts([(p?.routes ?? []).flatMap((r) => r.alerts), nearbyAlerts], goneAlerts, Date.now(), freshAlerts);
     if (navigating && session.route) {
       return {
-        routes: [{ id: session.route.id, coords: session.route.geometry, selected: true }],
+        routes: [{ id: session.route.id, coords: session.trail?.remaining ?? session.route.geometry, selected: true }],
+        traveled: session.trail?.traveled ?? [],
         alerts: alerts(session.plan),
         slowSpots: session.plan
           ? freshSlowSpots(session.plan.routes.find((r) => r.route.id === session.route?.id)?.slowSpots ?? [], session.plan.createdAt, Date.now())
@@ -398,7 +399,7 @@ export default function MapScreen() {
       stops,
       puck: here ? { ...here, heading: fix?.heading ?? null, accuracy: fix?.accuracy ?? null } : null,
     };
-  }, [navigating, session.route, session.plan, session.stops, session.nav, plan, selected, stops, nearbyAlerts, freshAlerts, goneAlerts, here?.lat, here?.lon, fix?.accuracy, liveExpiry]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navigating, session.route, session.trail, session.plan, session.stops, session.nav, plan, selected, stops, nearbyAlerts, freshAlerts, goneAlerts, here?.lat, here?.lon, fix?.accuracy, liveExpiry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sheetAlerts = useMemo(() => {
     if (!selectedAlerts) return [];

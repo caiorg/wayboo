@@ -1,15 +1,20 @@
 import {
+  appendPath,
   createNavigator,
+  cumulativeDistances,
   INSTRUCTION_LANGUAGE,
   markVisitedStops,
   rerouteRequest,
   simulateDrive,
+  splitTrail,
+  type Coord,
   type FinishTripResponse,
   type NavFix,
   type NavState,
   type Navigator,
   type PlanResponse,
   type Route,
+  type RouteTrail,
   type TraceSample,
   type TripStop,
 } from '@wayboo/core';
@@ -32,6 +37,8 @@ interface NavSession {
   /** Paradas do plano original; as visitadas não voltam nos recálculos. */
   stops: TripStop[];
   nav: NavState | null;
+  /** Trajeto percorrido desde o início da viagem, inclusive nas rotas anteriores aos recálculos, e rota restante. */
+  trail: RouteTrail | null;
   tripId: string | null;
   simulated: boolean;
   rerouting: boolean;
@@ -46,6 +53,7 @@ export const useNavSession = create<NavSession>(() => ({
   route: null,
   stops: [],
   nav: null,
+  trail: null,
   tripId: null,
   simulated: false,
   rerouting: false,
@@ -78,11 +86,25 @@ interface Trace {
 const newTrace = (): Trace => ({ tripId: null, samples: [], inFlight: [], sending: null, lastSentAt: Date.now() });
 let trace = newTrace();
 let lastRerouteAt = 0;
+/** Percorrido antes da rota atual: as rotas trocadas nos recálculos e os desvios até a origem de cada nova. */
+let traveledBefore: Coord[] = [];
+/** Fixes fora da rota desde que o carro saiu dela. Viram parte do percorrido quando o recálculo troca a rota. */
+let detour: { t: number; at: Coord }[] = [];
+/** Distâncias acumuladas da rota atual, calculadas uma vez por rota. */
+let routeCum: number[] = [];
 let finishing = false;
 /** Sobe a cada início e fim: uma resposta assíncrona de uma navegação que já acabou é descartada. */
 let sessionGen = 0;
 let keepAwakeActive = false;
 let keepAwakeQueue: Promise<void> = Promise.resolve();
+
+/** Passa a seguir `route`, com `before` como o percorrido até a origem dela. */
+function trailFor(route: Route, before: Coord[]): RouteTrail {
+  traveledBefore = before;
+  detour = [];
+  routeCum = cumulativeDistances(route.geometry);
+  return splitTrail(before, route.geometry, routeCum, 0);
+}
 
 /**
  * Serializa ativar e desativar o wake lock: parar antes de a ativação terminar não deixa a tela presa acesa.
@@ -251,6 +273,7 @@ function persistTrip(): Promise<void> {
     routeIndex: 0,
     stops: s.stops,
     tripId: s.tripId,
+    traveled: traveledBefore,
     // Se o app fechar no meio do envio, a retomada reenvia o lote. Duplicatas têm o mesmo `t` e não mudam a análise.
     buffer: s.tripId ? [...trace.inFlight, ...trace.samples] : [],
   });
@@ -320,7 +343,11 @@ async function reroute(fix: NavFix) {
       segmentDurationsS: chosen.eta.segmentDurationsS,
       speedWarnings: navigator?.speedWarnings(),
     });
-    useNavSession.setState({ route: chosen.route, plan: { ...next, destination: s.plan.destination }, rerouting: false, error: null });
+    // O percorrido na rota anterior para no último ponto dentro dela; o desvio liga esse ponto à origem da nova.
+    // Os fixes depois do recálculo já estão na rota nova.
+    const done = useNavSession.getState().trail?.traveled ?? traveledBefore;
+    const trail = trailFor(chosen.route, appendPath(done, detour.filter((d) => d.t <= fix.t).map((d) => d.at)));
+    useNavSession.setState({ route: chosen.route, trail, plan: { ...next, destination: s.plan.destination }, rerouting: false, error: null });
     void persistTrip();
   } catch (e) {
     if (gen !== sessionGen) return;
@@ -335,7 +362,9 @@ function onFix(fix: NavFix) {
   const st = navigator.update(fix, { speaking: isSpeaking() });
   const s = useNavSession.getState();
   const stops = markVisitedStops(s.stops, fix, { alongM: st.alongM, project: navigator.project, lastWithin: navigator.lastWithin });
-  useNavSession.setState(stops === s.stops ? { nav: st } : { nav: st, stops });
+  detour = st.offRoute ? [...detour, { t: fix.t, at: [fix.lon, fix.lat] }] : [];
+  const trail = s.route ? splitTrail(traveledBefore, s.route.geometry, routeCum, st.alongM) : null;
+  useNavSession.setState(stops === s.stops ? { nav: st, trail } : { nav: st, trail, stops });
   if (st.announcement) speak(st.announcement);
   if (!s.simulated) {
     trace.samples.push({ t: fix.t, lat: fix.lat, lon: fix.lon, speed: fix.speed ?? null, heading: fix.heading ?? null, accuracy: fix.accuracy ?? null });
@@ -368,6 +397,7 @@ export async function startNavigation(plan: PlanResponse, routeIndex: number, si
     route: chosen.route,
     stops: plan.waypoints.map((w) => ({ lat: w.lat, lon: w.lon, visited: false })),
     nav: null,
+    trail: trailFor(chosen.route, []),
     tripId: null,
     simulated: simulate,
     rerouting: false,
@@ -461,6 +491,7 @@ export async function resumeNavigation(): Promise<boolean> {
     route: chosen.route,
     stops: saved.stops,
     nav: null,
+    trail: trailFor(chosen.route, saved.traveled ?? []),
     tripId: saved.tripId,
     simulated: false,
     rerouting: false,
@@ -500,5 +531,5 @@ export function toggleMute() {
 }
 
 export function dismissSession() {
-  useNavSession.setState({ status: 'idle', plan: null, route: null, stops: [], nav: null, tripId: null, result: null, error: null });
+  useNavSession.setState({ status: 'idle', plan: null, route: null, stops: [], nav: null, trail: null, tripId: null, result: null, error: null });
 }

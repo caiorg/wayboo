@@ -1,5 +1,5 @@
 import type { PlanRequest, PlanResponse } from './api';
-import { bearing, cumulativeDistances, haversine, projectOnPolyline, type Coord, type Projection } from './geo';
+import { bearing, cumulativeDistances, haversine, projectOnPolyline, sliceAlong, type Coord, type Projection } from './geo';
 import { spokenInstruction } from './instructions';
 import { isOverSpeedLimit, speedLimitSpanAt } from './speed';
 import type { LatLon, Maneuver, Route, RouteOptions, SpeedLimitSpan } from './types';
@@ -376,4 +376,32 @@ export function markVisitedStops(
   });
   if (stops.every((s, i) => s.visited || i > last)) return stops;
   return stops.map((s, i) => (s.visited || i > last ? s : { ...s, visited: true }));
+}
+
+/** Trajeto já percorrido e rota restante, desenhados com estilos diferentes no mapa. */
+export interface RouteTrail {
+  traveled: Coord[];
+  remaining: Coord[];
+}
+
+/** `a` seguido de `b`, sem repetir pontos iguais em sequência (a junção e as pontas de `sliceAlong`). */
+export function appendPath(a: readonly Coord[], b: readonly Coord[]): Coord[] {
+  const out = [...a];
+  for (const p of b) {
+    const last = out[out.length - 1];
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Divide a rota em navegação no avanço `alongM`. `before` é o trajeto feito antes desta rota: as rotas trocadas
+ * nos recálculos e os desvios até a origem de cada rota nova. O percorrido junta `before` ao começo da rota atual.
+ */
+export function splitTrail(before: readonly Coord[], coords: Coord[], cum: number[], alongM: number): RouteTrail {
+  const total = cum[cum.length - 1] ?? 0;
+  return {
+    traveled: appendPath(before, sliceAlong(coords, cum, 0, alongM)),
+    remaining: appendPath([], sliceAlong(coords, cum, alongM, total)),
+  };
 }

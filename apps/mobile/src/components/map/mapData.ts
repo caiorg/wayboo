@@ -12,6 +12,8 @@ export interface MapRoute {
 
 export interface MapData {
   routes: MapRoute[];
+  /** Trajeto já percorrido na navegação, desenhado sob a rota restante. Vazio fora da navegação. */
+  traveled?: Coord[];
   alerts: RoadAlert[];
   slowSpots: SlowSpot[];
   destination: LatLon | null;
@@ -98,7 +100,7 @@ export interface MapViewProps {
  * No nativo, as fontes são desenhadas nesta ordem, e as camadas de cada uma vão juntas. A web segue a ordem de
  * `layerSpecs`, então as duas precisam bater: `spots` fica sob a rota e `traffic` sobre ela.
  */
-export const SOURCE = { spots: 'spots', routes: 'routes', traffic: 'traffic', alerts: 'alerts', points: 'points' } as const;
+export const SOURCE = { spots: 'spots', traveled: 'traveled', routes: 'routes', traffic: 'traffic', alerts: 'alerts', points: 'points' } as const;
 
 /** Camadas que respondem ao toque num marcador de alerta. */
 export const ALERT_LAYERS = ['alerts-dot', 'alerts-icon', 'alerts-badge', 'alerts-badge-count'];
@@ -138,7 +140,12 @@ export function freshSlowSpots(spots: SlowSpot[], planCreatedAt: number, now: nu
 export function buildSources(data: MapData): Record<keyof typeof SOURCE, FeatureCollection> {
   // Alternativas primeiro: a selecionada é desenhada por cima.
   const routes = [...data.routes].sort((a, b) => Number(a.selected) - Number(b.selected));
+  const traveled = data.traveled ?? [];
   return {
+    traveled: {
+      type: 'FeatureCollection',
+      features: traveled.length >= 2 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: traveled } }] : [],
+    },
     routes: {
       type: 'FeatureCollection',
       features: routes.map((r) => ({
@@ -226,6 +233,27 @@ export function layerSpecs(theme: Theme) {
         'circle-color': ['case', ['==', ['get', 'live'], 1], LIVE_TRAFFIC_COLOR, '#F97316'],
         'circle-opacity': ['case', ['==', ['get', 'live'], 1], 0.3, 0.22],
         'circle-blur': 0.6,
+      },
+    },
+    {
+      // Trajeto percorrido em cinza, a cor das rotas alternativas, que não aparecem durante a navegação.
+      id: 'traveled-casing',
+      source: SOURCE.traveled,
+      type: 'line' as const,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': theme.dark ? '#1E293B' : '#64748B',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 16, 15],
+      },
+    },
+    {
+      id: 'traveled-line',
+      source: SOURCE.traveled,
+      type: 'line' as const,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': theme.routeAlt,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 16, 10],
       },
     },
     {
