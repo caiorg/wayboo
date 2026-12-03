@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  clampLiveWindow,
   LIVE_WINDOW_MS,
   PRIOR_WEIGHTS,
   segmentOfKey,
@@ -75,6 +76,16 @@ CREATE TABLE IF NOT EXISTS anomalies (
 CREATE TABLE IF NOT EXISTS devices (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
 CREATE TABLE IF NOT EXISTS deleted_users (user_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS developers (
+  user_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, granted_by TEXT,
+  totp_secret TEXT, totp_confirmed_at INTEGER, totp_last_step INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS activation_code (id INTEGER PRIMARY KEY CHECK (id = 1), code_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value REAL NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
+  target TEXT NOT NULL, old_value TEXT, new_value TEXT
+);
 `);
 
 /** Condição de INSERT ... SELECT que grava só se o usuário (último parâmetro) não foi apagado por `DELETE /me`. */
@@ -372,20 +383,28 @@ CREATE TABLE IF NOT EXISTS live_obs (
 CREATE INDEX IF NOT EXISTS live_obs_t ON live_obs(t);
 `);
 
-const purgeLive = (now: number) => Number(db.prepare('DELETE FROM live_obs WHERE t < ?').run(now - LIVE_WINDOW_MS).changes);
+/** `windowMs` é a janela efetiva (`liveWindowMs()` em `admin/settings.ts`), nunca maior que `LIVE_WINDOW_MS`. */
+const purgeLive = (now: number, windowMs: number) =>
+  Number(db.prepare('DELETE FROM live_obs WHERE t < ?').run(now - clampLiveWindow(windowMs)).changes);
 
-export function saveLiveObservations(userId: string, observations: { seg: string; t: number; x: number }[], now = Date.now()): void {
-  purgeLive(now);
+export function saveLiveObservations(
+  userId: string,
+  observations: { seg: string; t: number; x: number }[],
+  now = Date.now(),
+  windowMs = LIVE_WINDOW_MS,
+): void {
+  purgeLive(now, windowMs);
+  const from = now - clampLiveWindow(windowMs);
   const stmt = db.prepare(
     `INSERT INTO live_obs (seg, user_id, t, x) VALUES (?, ?, ?, ?)
      ON CONFLICT(seg, user_id) DO UPDATE SET t = excluded.t, x = excluded.x WHERE excluded.t >= live_obs.t`,
   );
-  for (const o of observations) stmt.run(o.seg, userId, o.t, o.x);
+  for (const o of observations) if (o.t >= from) stmt.run(o.seg, userId, o.t, o.x);
 }
 
 /** Observações da janela nos trechos pedidos, para `aggregateLive`. */
-export function loadLiveObservations(segs: string[], now = Date.now()): LiveObservation[] {
-  purgeLive(now);
+export function loadLiveObservations(segs: string[], now = Date.now(), windowMs = LIVE_WINDOW_MS): LiveObservation[] {
+  purgeLive(now, windowMs);
   const unique = [...new Set(segs)];
   const out: LiveObservation[] = [];
   for (let i = 0; i < unique.length; i += 400) {
@@ -468,6 +487,7 @@ const ABANDONED_TRIP_MS = 86_400_000;
 export function purgeExpiredTraces(
   retentionMs: number,
   now = Date.now(),
+  liveWindowMs = LIVE_WINDOW_MS,
 ): { samples: number; plans: number; alerts: number; routineRoutes: number; liveObservations: number } {
   const cutoff = now - retentionMs;
   const abandonedCutoff = now - Math.max(retentionMs, ABANDONED_TRIP_MS);
@@ -483,7 +503,7 @@ export function purgeExpiredTraces(
     db.prepare('DELETE FROM alert_votes WHERE alert_id IN (SELECT id FROM alerts WHERE expires_at < ?)').run(cutoff);
     const alerts = db.prepare('DELETE FROM alerts WHERE expires_at < ?').run(cutoff);
     const routineRoutes = purgeExpiredRoutineRoutes(now);
-    const liveObservations = purgeLive(now);
+    const liveObservations = purgeLive(now, liveWindowMs);
     return { samples: Number(samples.changes), plans: Number(plans.changes), alerts: Number(alerts.changes), routineRoutes, liveObservations };
   });
 }
@@ -496,7 +516,7 @@ const OWN_TRIPS = 'trip_id IN (SELECT id FROM trips WHERE user_id = ?)';
  * Filhos antes de `trips`, porque o filtro deles depende das viagens. O hash do token do aparelho não é exportado.
  * O agregado (`CROWD`) não guarda quem contribuiu, então não entra aqui.
  */
-const USER_TABLES: { table: string; where: string; columns?: string }[] = [
+const USER_TABLES: { table: string; where: string; columns?: string; anonymize?: string }[] = [
   { table: 'samples', where: OWN_TRIPS },
   { table: 'trip_legs', where: OWN_TRIPS },
   { table: 'trips', where: 'user_id = ?' },
@@ -512,6 +532,15 @@ const USER_TABLES: { table: string; where: string; columns?: string }[] = [
   { table: 'alerts', where: 'reporter = ?' },
   { table: 'alert_votes', where: 'user_id = ?' },
   { table: 'devices', where: 'user_id = ?', columns: 'id, created_at, last_seen_at, revoked_at' },
+  // Sem a semente do TOTP nem o último passo usado: segredos de autenticação não saem do servidor.
+  { table: 'developers', where: 'user_id = ?', columns: 'user_id, created_at, granted_by, totp_confirmed_at' },
+  // O registro de mudanças fica para a auditoria, sem o id de quem apagou.
+  {
+    table: 'admin_log',
+    where: 'actor = ?1 OR target = ?1',
+    anonymize: `UPDATE admin_log SET actor = CASE WHEN actor = ?1 THEN '${CROWD}' ELSE actor END,
+      target = CASE WHEN target = ?1 THEN '${CROWD}' ELSE target END WHERE actor = ?1 OR target = ?1`,
+  },
 ];
 
 export interface UserDataExport {
@@ -527,7 +556,8 @@ export function exportUserData(userId: string): UserDataExport {
 }
 
 /**
- * Apaga todos os dados do usuário, inclusive os aparelhos: o token deixa de valer.
+ * Apaga todos os dados do usuário, inclusive os aparelhos e o papel de desenvolvedor: o token deixa de valer.
+ * No registro de mudanças da área de desenvolvedor, o id dele vira `'*'`.
  * Alertas que ele criou continuam para a comunidade, sem autor; os votos dele saem, e a contagem do alerta fica.
  * O id vai para `deleted_users` (só o id, sem data), e `registerDevice` não o adota de novo.
  */
@@ -535,7 +565,8 @@ export function deleteUserData(userId: string): Record<string, number> {
   return transaction(() => {
     const deleted: Record<string, number> = {};
     for (const t of USER_TABLES) {
-      const sql = t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`;
+      const sql =
+        t.anonymize ?? (t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`);
       deleted[t.table] = Number(db.prepare(sql).run(userId).changes);
     }
     db.prepare('INSERT OR IGNORE INTO deleted_users (user_id) VALUES (?)').run(userId);

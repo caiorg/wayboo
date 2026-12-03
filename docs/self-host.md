@@ -84,7 +84,7 @@ O serviço `api` lê o `.env` (`env_file`). Todas as variáveis da API são opci
 | Variável | Padrão | Efeito |
 | --- | --- | --- |
 | `GPS_RETENTION_HOURS` | `24` | Horas que o servidor guarda o rastro GPS, os planos e os alertas expirados. Com `0`, a próxima rodada de limpeza, que roda ao subir a API e a cada hora, apaga o rastro das viagens encerradas. O rastro de uma viagem ativa fica enquanto ela enviar amostras e só sai depois de mais de 24 horas sem envio. Valor não numérico ou negativo impede a API de subir. O que cada tabela guarda está em [`docs/privacidade.md`](privacidade.md). |
-| `LIVE_TRAFFIC_MIN_USERS` | `3` | Mínimo de usuários distintos com opt-in que passaram por um trecho nos últimos 15 minutos para o trânsito ao vivo desse trecho entrar no ETA. Inteiro a partir de `2`; outro valor impede a API de subir. |
+| `LIVE_TRAFFIC_MIN_USERS` | `3` | Mínimo de usuários distintos com opt-in que passaram por um trecho nos últimos 15 minutos para o trânsito ao vivo desse trecho entrar no ETA. Inteiro a partir de `2`; outro valor impede a API de subir. É só o padrão: um valor gravado na [área de desenvolvedor](#área-de-desenvolvedor) vale no lugar dele. |
 | `AI_PROVIDER` | detectado pela chave | `anthropic`, `openai`, `ollama`, `openrouter` ou `none`. Sem valor, a API usa o provedor da chave presente (`ANTHROPIC_API_KEY` ou `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, nessa ordem) e, sem chave, desliga a IA. |
 | `AI_MODEL` | `claude-opus-5-5` com `anthropic` | Obrigatório com `openai`, `ollama` e `openrouter`. |
 | `AI_BASE_URL` | `http://localhost:11434/v1` com `ollama`, `https://openrouter.ai/api/v1` com `openrouter` | Dentro do contêiner, `localhost` é o próprio contêiner. Para um Ollama na máquina, use `http://host.docker.internal:11434/v1` (ver [Ollama na mesma máquina](#ollama-na-mesma-máquina)). |
@@ -201,6 +201,62 @@ docker compose rm -sf photon && docker volume rm wayboo_photon && docker compose
   docker compose run --rm map-assets sh -c 'rm -rf /srv/map/upstream'
   docker compose up -d
   ```
+
+## Área de desenvolvedor
+
+Os limites do servidor mudam pelo app, sem editar o `.env` nem reiniciar. Só contas com o papel de desenvolvedor veem e mudam esses limites, e toda mudança pede um código TOTP de um autenticador (Google Authenticator, 1Password, Aegis e outros). O papel fica no banco, na tabela `developers`. Não há variável de ambiente para ele.
+
+### Primeira ativação
+
+1. Suba a API. Sem nenhum desenvolvedor no banco, ela escreve no log, em nível `warn`, uma linha com o código de ativação, no formato `XXXX-XXXX-XXXX-XXXX`. Para ver: `docker compose logs api | grep "Código de ativação"`, ou os logs do serviço no Railway.
+2. No app, toque 7 vezes na versão em Ajustes > Sobre para abrir a área de desenvolvedor e digite o código. A conta do aparelho vira desenvolvedora.
+3. O app mostra o QR do TOTP. Cadastre no autenticador e digite o código de 6 dígitos para confirmar. Até confirmar, a conta tem o papel, mas não muda nada, e o app pode pedir outro QR.
+
+O código vale uma vez: a API o apaga do banco na mesma transação que cria o papel. O banco guarda só o hash. Cada subida da API gera outro código e invalida o anterior, então um código antigo copiado do log não serve. Com algum desenvolvedor cadastrado, a API não gera código. Esse código é o único segredo que a API escreve no log. A semente do TOTP sai só na resposta do cadastro, para o QR, e nunca vai para o log nem para `GET /me/export`.
+
+### Limites ajustáveis
+
+| Ajuste | Padrão | Limites fixos no código | Efeito |
+| --- | --- | --- | --- |
+| `liveTrafficMinUsers` | `LIVE_TRAFFIC_MIN_USERS` (`3`) | `2` a `100` | Mínimo de usuários distintos num trecho para o trânsito ao vivo dele valer |
+| `liveWindowMin` | `15` | `5` a `15` minutos | Janela do trânsito ao vivo. As medidas mais antigas que ela saem do banco na leitura seguinte |
+
+O valor gravado vale na próxima requisição. O app mostra o valor efetivo, o padrão e um botão para voltar ao padrão. A API recusa com 400 qualquer valor fora dos limites. Um valor fora deles posto direto no banco é ignorado, e vale o padrão. O piso de `2` usuários também está em `aggregateLive` (`packages/core`), e quem consulta nunca entra na contagem. O teto de 15 minutos da janela é o prazo de `live_obs` descrito em [`docs/privacidade.md`](privacidade.md).
+
+### Papéis e registro
+
+Um desenvolvedor dá ou tira o papel de outra conta pelo id dela, que a área de desenvolvedor do outro aparelho mostra. Quem recebe o papel cadastra o próprio autenticador antes de mudar qualquer coisa. A API não tira o papel do último desenvolvedor (409).
+
+Cada mudança de limite ou de papel grava em `admin_log` a conta, a data, o valor antigo e o novo. O registro aparece na área de desenvolvedor.
+
+### Endpoints
+
+| Rota | Quem chama | O que faz |
+| --- | --- | --- |
+| `GET /admin/me` | qualquer conta | Diz se a conta tem o papel, se o autenticador está confirmado e se há código de ativação pendente |
+| `POST /admin/activate` | qualquer conta | Troca o código do log pelo papel e devolve a semente e a URL `otpauth://` |
+| `POST /admin/totp/setup` | desenvolvedor sem autenticador confirmado | Gera outra semente |
+| `POST /admin/totp/confirm` | desenvolvedor sem autenticador confirmado | Confirma o autenticador com um código (`totp`) |
+| `GET /admin/settings` | desenvolvedor | Lista os ajustes com valor efetivo, padrão e limites |
+| `PUT /admin/settings/:key` | desenvolvedor, com `totp` | Grava `value`; `null` volta ao padrão |
+| `GET /admin/log` | desenvolvedor | Registro de mudanças, do mais recente ao mais antigo (`limit`, `before`) |
+| `GET /admin/developers` | desenvolvedor | Lista os desenvolvedores |
+| `PUT /admin/developers/:userId` | desenvolvedor, com `totp` | `developer: true` dá o papel, `false` tira |
+
+Sem o papel, as rotas de desenvolvedor respondem 403. Sem código TOTP válido, as mudanças respondem 403. O autenticador aceita o código do passo atual de 30 segundos e o de um passo antes ou depois, e cada código vale uma vez: a API guarda o último passo usado e recusa ele e os anteriores. A comparação é em tempo constante.
+
+Limites por processo, em memória: 60 chamadas por minuto a `/admin` por conta e 120 por IP; 5 tentativas de ativação por IP e 30 no total a cada 15 minutos; 5 códigos TOTP errados por conta a cada 15 minutos. Acima deles, a API responde 429 com `Retry-After`, mesmo para o código certo.
+
+### Recuperar o acesso
+
+Sem nenhum desenvolvedor com autenticador, por exemplo com o celular perdido, apague os papéis e reinicie a API para receber um código novo:
+
+```sh
+docker compose exec -u node api node -e "new (require('node:sqlite').DatabaseSync)(process.env.DB_PATH).exec('DELETE FROM developers')"
+docker compose restart api
+```
+
+Com outro desenvolvedor ativo, basta ele tirar e dar de novo o papel da conta: ela cadastra outro autenticador.
 
 ## Volumes
 

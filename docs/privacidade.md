@@ -27,9 +27,11 @@ Cada linha de `devices` tem também um id público, a data do registro, o últim
 | `routine_routes` | Rotas sugeridas para cada rotina, com os pontos de origem e destino pedidos | Reaproveitar a rota habitual em `/suggestions` sem chamar o roteador | Vence em `SUGGESTION_ROUTE_MAX_AGE_MIN` (padrão 24 horas) e sai na rodada de limpeza seguinte (a cada hora) ou antes, na próxima consulta de sugestões de qualquer usuário |
 | `prefs` | Pesos aprendidos das escolhas de rota (tempo, distância, pedágio, rodovia, curvas, familiaridade) | Ordenar as rotas sugeridas | Até o usuário apagar |
 | `privacy` | Opt-in do aprendizado coletivo | Decidir se a viagem soma ao agregado | Até o usuário apagar |
-| `live_obs` | Só com o opt-in: a última medida do usuário em cada trecho (chave do trecho, log da razão entre o tempo medido e o do roteador, instante em que saiu do trecho) | Trânsito ao vivo no ETA de todos os usuários | 15 minutos depois do instante da medida. Sai na gravação ou leitura seguinte e na rodada de limpeza. Revogar o opt-in apaga as do usuário na hora |
+| `live_obs` | Só com o opt-in: a última medida do usuário em cada trecho (chave do trecho, log da razão entre o tempo medido e o do roteador, instante em que saiu do trecho) | Trânsito ao vivo no ETA de todos os usuários | Fim da janela do ao vivo depois do instante da medida: 15 minutos, ou menos se um desenvolvedor reduzir a janela (mínimo 5). Sai na gravação ou leitura seguinte e na rodada de limpeza. Revogar o opt-in apaga as do usuário na hora |
 | `alerts` | Alertas que o usuário criou (tipo, coordenada, horário) | Mostrar o alerta para a comunidade | Some do mapa ao expirar (30 min a 180 dias, conforme o tipo); a linha e os votos saem `GPS_RETENTION_HOURS` horas depois |
 | `alert_votes` | Voto do usuário em alertas de outros | Impedir voto repetido | Até o usuário apagar |
+| `developers` | Só para contas com o papel de desenvolvedor: data, quem deu o papel, a semente do TOTP e o último passo usado | Liberar a área de desenvolvedor e conferir o código do autenticador | Até o papel ser tirado ou o usuário apagar |
+| `admin_log` | Mudanças feitas na área de desenvolvedor: conta que mudou, data, ajuste ou conta alterada, valor antigo e novo | Registro de mudanças | Sem prazo. Ao apagar os dados, o id do usuário vira `'*'` nas linhas dele, e a mudança continua no registro |
 
 ## Localização com a tela bloqueada
 
@@ -47,9 +49,16 @@ Com o opt-in de `PUT /privacy` ligado, a viagem soma ao usuário agregado (`user
 
 Com o opt-in, a cada envio de amostras (a cada 15 s durante a viagem) a API mede os trechos que o usuário terminou nos últimos 15 minutos e grava em `live_obs` só a medida de cada trecho, uma por usuário. Os pontos GPS não entram nessa tabela, mas a chave do trecho é uma sequência de células de cerca de 150 m. Por isso, as linhas de um mesmo usuário formam um trajeto aproximado dos últimos 15 minutos até saírem.
 
-No ETA, um trecho usa essas medidas só se pelo menos `LIVE_TRAFFIC_MIN_USERS` usuários distintos (padrão 3) passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. A medida de quem pede também fica fora da média. Abaixo do mínimo, a medida não afeta a resposta de ninguém. Cada usuário conta uma vez, e o `user_id` só serve para essa contagem. A API nunca o devolve, e a resposta mostra só o tempo previsto e o fator "Trânsito agora", que também vai para o provedor de IA do copiloto, se houver um configurado. Com o mínimo atingido, o ETA usa a média das medidas. O peso de cada uma cai pela metade a cada 5 minutos.
+No ETA, um trecho usa essas medidas só se pelo menos `LIVE_TRAFFIC_MIN_USERS` usuários distintos (padrão 3) passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. Um desenvolvedor pode mudar o mínimo e encurtar a janela pela área de desenvolvedor (`docs/self-host.md`), mas o código fixa os pisos: o mínimo nunca fica abaixo de 2, a janela nunca passa de 15 minutos, e quem pede a rota continua fora da contagem e da média. A API recusa valores fora desses limites e ignora um valor fora deles gravado direto no banco. A medida de quem pede também fica fora da média. Abaixo do mínimo, a medida não afeta a resposta de ninguém. Cada usuário conta uma vez, e o `user_id` só serve para essa contagem. A API nunca o devolve, e a resposta mostra só o tempo previsto e o fator "Trânsito agora", que também vai para o provedor de IA do copiloto, se houver um configurado. Com o mínimo atingido, o ETA usa a média das medidas. O peso de cada uma cai pela metade a cada 5 minutos.
 
 O mínimo conta contas, não pessoas. Quem cria várias contas com opt-in e envia rastros falsos pode completar o mínimo sozinho e inferir a medida de outra pessoa, ou deixar um trecho com ETA mais lento. A API ainda não exige histórico da conta para que ela entre na contagem.
+
+## Área de desenvolvedor
+
+A área de desenvolvedor do app mostra limites do servidor só a contas com o papel de desenvolvedor (`docs/self-host.md`). O papel e o registro de mudanças ficam em `developers` e `admin_log`, na tabela acima. Os ajustes ficam em `server_settings`, só chave, valor e data, sem conta.
+
+- A semente do TOTP sai do servidor uma vez, na resposta do cadastro do autenticador, para o app montar o QR. Ela não vai para o log nem para `GET /me/export`.
+- O código de ativação é o único segredo que a API escreve no log, ao subir sem nenhum desenvolvedor. O banco guarda só o hash, e o código deixa de valer ao ser usado ou na subida seguinte.
 
 ## O que vai para serviços externos
 
@@ -80,7 +89,7 @@ O usuário pode usar a própria chave da Anthropic, da OpenAI ou do OpenRouter e
 
 ## Direitos do titular (LGPD, art. 18)
 
-- `GET /me/export` devolve em JSON todas as linhas das tabelas acima ligadas ao usuário autenticado e os aparelhos (id, registro, último uso e revogação), sem o hash do token.
+- `GET /me/export` devolve em JSON todas as linhas das tabelas acima ligadas ao usuário autenticado e os aparelhos (id, registro, último uso e revogação), sem o hash do token. De `developers`, vão a data, quem deu o papel e a data da confirmação do autenticador, sem a semente do TOTP.
 - `DELETE /me` apaga todas essas linhas, inclusive o registro do aparelho, e o token deixa de valer. Alertas criados pelo usuário continuam visíveis para a comunidade até expirar, mas sem autor (`reporter = '*'`). A contagem de votos dos alertas de outras pessoas não muda. O `user_id` apagado fica em `deleted_users`, só o id e sem data, para que `POST /auth/device` não o adote de novo como `legacyUserId`. Assim, um aparelho restaurado de backup recebe outro id. Pelo mesmo registro, um plano ou rota de rotina de um pedido que começou antes da exclusão não é gravado, mesmo depois de reiniciar o servidor. Esse registro não tem prazo, porque um backup do app pode voltar a qualquer momento. Ele também não entra em `GET /me/export`, porque não há mais token que dê acesso a esse id.
 - No app, Ajustes > Privacidade tem os botões para exportar e para apagar os dados. A exportação baixa o JSON na web e, no Android e no iOS, abre a folha de compartilhamento do sistema.
 

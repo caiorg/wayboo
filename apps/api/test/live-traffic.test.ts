@@ -2,6 +2,7 @@ import { simulateDrive, type PlanResponse } from '@wayboo/core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { briefPlan, heuristicBrief, withoutStaleLive } from '../src/ai/planner';
 import type { LlmProvider } from '../src/ai/providers';
+import { writeSetting } from '../src/admin/settings';
 import { buildApp } from '../src/app';
 import { db, purgeExpiredTraces } from '../src/db';
 import { client, makeRoute, TZ, type User } from './helpers';
@@ -21,7 +22,7 @@ beforeAll(async () => {
 });
 afterAll(() => app.close());
 beforeEach(() => {
-  db.exec('DELETE FROM live_obs');
+  db.exec('DELETE FROM live_obs; DELETE FROM server_settings');
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.UTC(2026, 10, 24, 15, 0));
 });
@@ -133,6 +134,35 @@ describe('trânsito ao vivo', () => {
     expect(liveRows().length).toBeGreaterThan(0);
     const observer = await register();
     expect(etaOf(await plan(observer)).durationS).toBeCloseTo(ROUTE.baseDurationS, 3);
+  });
+
+  it('mínimo ajustado na área de desenvolvedor vale no próximo pedido, sem reiniciar', async () => {
+    await driving(true);
+    await driving(true);
+    const observer = await register();
+    expect(etaOf(await plan(observer)).durationS).toBeCloseTo(ROUTE.baseDurationS, 3);
+    writeSetting('liveTrafficMinUsers', 2);
+    expect(etaOf(await plan(observer)).liveShare).toBeGreaterThan(0);
+    writeSetting('liveTrafficMinUsers', null);
+    expect(etaOf(await plan(observer)).durationS).toBeCloseTo(ROUTE.baseDurationS, 3);
+  });
+
+  it('valor abaixo do piso posto direto no banco não é usado', async () => {
+    await driving(true);
+    db.prepare("INSERT INTO server_settings (key, value, updated_at) VALUES ('liveTrafficMinUsers', 1, 0)").run();
+    expect(etaOf(await plan(await register())).durationS).toBeCloseTo(ROUTE.baseDurationS, 3);
+  });
+
+  it('janela menor descarta as medidas mais antigas que ela', async () => {
+    for (let i = 0; i < 3; i++) await driving(true);
+    vi.setSystemTime(Date.now() + 15_000);
+    const observer = await register();
+    expect(etaOf(await plan(observer)).liveShare).toBeGreaterThan(0);
+    vi.setSystemTime(Date.now() + 6 * MIN);
+    writeSetting('liveWindowMin', 5);
+    expect(etaOf(await plan(observer)).liveShare ?? 0).toBe(0);
+    // A leitura também apaga do banco o que saiu da janela.
+    expect(liveRows().every((r) => r.t >= Date.now() - 5 * MIN)).toBe(true);
   });
 
   it('sem opt-in, as amostras não entram no ao vivo', async () => {
