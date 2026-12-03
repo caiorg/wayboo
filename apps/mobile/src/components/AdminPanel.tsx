@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { QrCode } from '@/components/QrCode';
 import { Button, Card, Chip, Field, T } from '@/components/ui';
@@ -11,6 +11,16 @@ const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle:
 
 /** Semente em grupos de 4, mais fácil de conferir ao digitar no autenticador. */
 const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(' ') ?? secret;
+
+/** Servidor e identidade atuais. Resposta que chega depois de trocar qualquer um dos dois não vale. */
+const session = () => `${normalizeApiUrl(useSettings.getState().apiUrl)} ${useSettings.getState().userId}`;
+
+/** Roda `fn` com o resultado só se a sessão ainda é a do início da chamada. */
+async function inSession<T>(call: Promise<T>, fn: (r: T) => void): Promise<void> {
+  const started = session();
+  const r = await call;
+  if (session() === started) fn(r);
+}
 
 /**
  * Parte da área de desenvolvedor que fala com o servidor. Mostra só a etapa de `GET /admin/me`: sem o papel, a conta
@@ -65,13 +75,14 @@ export function AdminPanel() {
     if (stage === 'activate') body = <Activate onActivated={(r) => (setSetup(r), void loadMe())} />;
     else if (stage === 'no-role') body = <NoRole userId={me.userId} />;
     else if (stage === 'totp') body = <TotpEnroll setup={setup} setSetup={setSetup} onConfirmed={() => (setSetup(null), void loadMe())} onStale={() => void loadMe()} />;
-    else return <Ready me={me} onStale={() => void loadMe()} />;
+    else return <Ready key={`${apiUrl} ${localId}`} me={me} onStale={() => void loadMe()} />;
   }
 
   return (
     <Card style={{ gap: 10 }}>
       <T variant="title">Papel de desenvolvedor</T>
-      {body}
+      {/* Outra sessão monta as etapas de novo: o estado local delas era do servidor anterior. */}
+      <Fragment key={`${apiUrl} ${localId}`}>{body}</Fragment>
     </Card>
   );
 }
@@ -87,7 +98,7 @@ function Activate({ onActivated }: { onActivated: (r: TotpSetup) => void }) {
     setBusy(true);
     setMsg(null);
     try {
-      onActivated(await api.admin.activate(code.trim()));
+      await inSession(api.admin.activate(code.trim()), onActivated);
     } catch (e) {
       setMsg(adminErrorMessage(e));
     }
@@ -161,7 +172,7 @@ function TotpEnroll({
     setMsg(null);
     setCode('');
     try {
-      setSetup(await api.admin.totpSetup());
+      await inSession(api.admin.totpSetup(), setSetup);
     } catch (e) {
       fail(e);
     }
@@ -174,8 +185,7 @@ function TotpEnroll({
     setBusy('confirm');
     setMsg(null);
     try {
-      await api.admin.totpConfirm(totp);
-      onConfirmed();
+      await inSession(api.admin.totpConfirm(totp), onConfirmed);
     } catch (e) {
       setCode('');
       fail(e);
