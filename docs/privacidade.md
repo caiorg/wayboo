@@ -30,7 +30,7 @@ Cada linha de `devices` tem também um id público, a data do registro, o últim
 | `live_obs` | Só com o opt-in: a última medida do usuário em cada trecho (chave do trecho, log da razão entre o tempo medido e o do roteador, instante em que saiu do trecho) | Trânsito ao vivo no ETA de todos os usuários | Fim da janela do ao vivo depois do instante da medida: 15 minutos, ou menos se um desenvolvedor reduzir a janela (mínimo 5). Sai na gravação ou leitura seguinte e na rodada de limpeza. Revogar o opt-in apaga as do usuário na hora |
 | `alerts` | Alertas que o usuário criou (tipo, coordenada, horário) | Mostrar o alerta para a comunidade | Some do mapa ao expirar (30 min a 180 dias, conforme o tipo); a linha e os votos saem `GPS_RETENTION_HOURS` horas depois |
 | `alert_votes` | Voto do usuário em alertas de outros | Impedir voto repetido | Até o usuário apagar |
-| `developers` | Só para contas com o papel de desenvolvedor: data, quem deu o papel, a semente do TOTP e o último passo usado | Liberar a área de desenvolvedor e conferir o código do autenticador | Até o papel ser tirado ou o usuário apagar |
+| `developers` | Só para contas com o papel de desenvolvedor: data, quem deu o papel, a semente do TOTP e o último passo usado | Liberar a área de desenvolvedor e conferir o código do autenticador | Até o papel ser tirado ou o usuário apagar. Quando quem deu o papel apaga a conta, o id dele vira `'*'` em `granted_by` |
 | `admin_log` | Mudanças feitas na área de desenvolvedor: conta que mudou, data, ajuste ou conta alterada, valor antigo e novo | Registro de mudanças | Sem prazo. Ao apagar os dados, o id do usuário vira `'*'` nas linhas dele, e a mudança continua no registro |
 
 ## Localização com a tela bloqueada

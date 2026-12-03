@@ -250,6 +250,16 @@ describe('área de desenvolvedor', () => {
     expect(db.prepare('SELECT 1 FROM admin_log WHERE target = ? OR actor = ?').get(throwaway.userId, throwaway.userId)).toBeUndefined();
     expect(db.prepare("SELECT 1 FROM admin_log WHERE target = '*' AND actor = ?").get(dev.userId)).toBeDefined();
     expect(exportUserData(throwaway.userId).tables.admin_log).toEqual([]);
+
+    // Quem recebeu o papel de uma conta apagada continua desenvolvedor, sem o id dela.
+    const grantor = await register();
+    const grantee = await register();
+    db.prepare('INSERT INTO developers (user_id, created_at) VALUES (?, 0)').run(grantor.userId);
+    db.prepare('INSERT INTO developers (user_id, created_at, granted_by) VALUES (?, 0, ?)').run(grantee.userId, grantor.userId);
+    expect((await call(grantor, 'DELETE', '/me')).status).toBe(200);
+    expect(db.prepare('SELECT granted_by FROM developers WHERE user_id = ?').get(grantee.userId)).toEqual({ granted_by: '*' });
+    expect(db.prepare('SELECT 1 FROM developers WHERE granted_by = ?').get(grantor.userId)).toBeUndefined();
+    db.prepare('DELETE FROM developers WHERE user_id = ?').run(grantee.userId);
   });
 
   it('códigos TOTP errados demais bloqueiam o usuário por um tempo, mesmo com o código certo', async () => {

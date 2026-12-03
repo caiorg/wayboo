@@ -557,7 +557,7 @@ export function exportUserData(userId: string): UserDataExport {
 
 /**
  * Apaga todos os dados do usuário, inclusive os aparelhos e o papel de desenvolvedor: o token deixa de valer.
- * No registro de mudanças da área de desenvolvedor, o id dele vira `'*'`.
+ * No registro de mudanças e em `developers.granted_by`, o id dele vira `'*'`.
  * Alertas que ele criou continuam para a comunidade, sem autor; os votos dele saem, e a contagem do alerta fica.
  * O id vai para `deleted_users` (só o id, sem data), e `registerDevice` não o adota de novo.
  */
@@ -569,6 +569,8 @@ export function deleteUserData(userId: string): Record<string, number> {
         t.anonymize ?? (t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`);
       deleted[t.table] = Number(db.prepare(sql).run(userId).changes);
     }
+    // Quem recebeu o papel deste usuário continua desenvolvedor, sem o id de quem deu.
+    db.prepare(`UPDATE developers SET granted_by = '${CROWD}' WHERE granted_by = ?`).run(userId);
     db.prepare('INSERT OR IGNORE INTO deleted_users (user_id) VALUES (?)').run(userId);
     return deleted;
   });
