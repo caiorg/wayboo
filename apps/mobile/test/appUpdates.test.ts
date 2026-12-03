@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { aboutInfo, applyUpdate, findUpdate } from '../src/lib/appUpdates';
+import { aboutInfo, applyUpdate, findUpdate, updateView } from '../src/lib/appUpdates';
 
 const rn = vi.hoisted(() => ({ Platform: { OS: 'android' } }));
 vi.mock('react-native', () => rn);
@@ -67,6 +67,13 @@ describe('aboutInfo', () => {
     expect(aboutInfo(true)).toEqual({ version: '0.1.0', rows: [], note: expect.stringContaining('Metro'), canCheck: false });
   });
 
+  it('updates desligados por falha mantêm o motivo da emergência', () => {
+    updates.isEnabled = false;
+    updates.isEmergencyLaunch = true;
+    updates.emergencyLaunchReason = 'falha no armazenamento';
+    expect(aboutInfo(false)).toMatchObject({ canCheck: false, note: expect.stringContaining('falha no armazenamento') });
+  });
+
   it('updates desligados mostram o runtime e escondem o botão', () => {
     updates.isEnabled = false;
     const info = aboutInfo(false);
@@ -128,5 +135,41 @@ describe('applyUpdate', () => {
   it('falha ao reiniciar vira erro', async () => {
     updates.reloadAsync.mockRejectedValue(new Error('sem runtime'));
     expect(await applyUpdate()).toEqual({ status: 'error', message: 'Não foi possível reiniciar. Feche e abra o app. sem runtime' });
+  });
+});
+
+describe('updateView', () => {
+  const READY = 'Atualização baixada. Reinicie o app para aplicar.';
+
+  it('sem pendência, procura', () => {
+    expect(updateView({ status: 'idle' }, false)).toEqual({ action: 'check', loading: false, message: null, error: false });
+  });
+
+  it('consultando mostra carregamento, mesmo com update pendente', () => {
+    expect(updateView({ status: 'checking' }, true)).toEqual({ action: 'check', loading: true, message: null, error: false });
+  });
+
+  it('update baixado na abertura já oferece reiniciar', () => {
+    expect(updateView({ status: 'idle' }, true)).toEqual({ action: 'apply', loading: false, message: READY, error: false });
+  });
+
+  it('erro na consulta mantém o update pendente aplicável e mostra o erro', () => {
+    expect(updateView({ status: 'error', message: 'Falhou.' }, true)).toEqual({ action: 'apply', loading: false, message: 'Falhou.', error: true });
+  });
+
+  it('erro sem pendência volta a procurar', () => {
+    expect(updateView({ status: 'error', message: 'Falhou.' }, false)).toMatchObject({ action: 'check', error: true });
+  });
+
+  it('sem novidade com update pendente diz que o baixado está pronto', () => {
+    expect(updateView({ status: 'none', message: 'Nada novo.' }, true)).toMatchObject({ action: 'apply', message: READY });
+  });
+
+  it('sem novidade e sem pendência mostra a mensagem da consulta', () => {
+    expect(updateView({ status: 'none', message: 'Nada novo.' }, false)).toMatchObject({ action: 'check', message: 'Nada novo.' });
+  });
+
+  it('reiniciando mostra carregamento no botão de aplicar', () => {
+    expect(updateView({ status: 'restarting' }, false)).toMatchObject({ action: 'apply', loading: true });
   });
 });

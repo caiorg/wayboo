@@ -22,7 +22,11 @@ export function aboutInfo(dev: boolean = typeof __DEV__ !== 'undefined' && __DEV
   if (Platform.OS === 'web') return { version, rows: [], note: 'Na web, o app carrega a versão publicada no site a cada abertura.', canCheck: false };
   if (dev) return { version, rows: [], note: 'Em desenvolvimento, o código vem do Metro e o EAS Update não se aplica.', canCheck: false };
   const runtime: AboutRow[] = Updates.runtimeVersion ? [{ label: 'Runtime', value: Updates.runtimeVersion, mono: true }] : [];
-  if (!Updates.isEnabled) return { version, rows: runtime, note: 'Atualizações desativadas neste build. O app roda o código embutido.', canCheck: false };
+  // Falha de armazenamento no Android desliga os updates e marca emergência: o motivo vale nos dois casos.
+  const emergency = Updates.isEmergencyLaunch
+    ? `O último update falhou ao abrir e o app voltou ao código embutido${Updates.emergencyLaunchReason ? `: ${Updates.emergencyLaunchReason}` : '.'}`
+    : null;
+  if (!Updates.isEnabled) return { version, rows: runtime, note: emergency ?? 'Atualizações desativadas neste build. O app roda o código embutido.', canCheck: false };
   const rows: AboutRow[] = [
     ...runtime,
     { label: 'Canal', value: Updates.channel ?? 'nenhum' },
@@ -30,10 +34,7 @@ export function aboutInfo(dev: boolean = typeof __DEV__ !== 'undefined' && __DEV
   ];
   if (Updates.updateId) rows.push({ label: 'Id do update', value: Updates.updateId, mono: true });
   if (Updates.createdAt) rows.push({ label: 'Publicado em', value: when(Updates.createdAt) });
-  const note = Updates.isEmergencyLaunch
-    ? `O último update falhou ao abrir e o app voltou ao código embutido${Updates.emergencyLaunchReason ? `: ${Updates.emergencyLaunchReason}` : '.'}`
-    : null;
-  return { version, rows, note, canCheck: true };
+  return { version, rows, note: emergency, canCheck: true };
 }
 
 export type UpdateState =
@@ -49,8 +50,23 @@ const ROLLBACK = 'O canal voltou ao código embutido no app. Reinicie para aplic
 
 const reason = (e: unknown) => (e instanceof Error && e.message ? ` ${e.message}` : '');
 
-/** Atualização baixada em segundo plano na abertura, ainda não aplicada. */
-export const pendingState = (): UpdateState => ({ status: 'ready', message: READY });
+export type UpdateView = { action: 'check' | 'apply'; loading: boolean; message: string | null; error: boolean };
+
+/**
+ * O que o card mostra. `pending`: há update baixado sem aplicar (o da abertura, por exemplo). Ele continua
+ * aplicável depois de uma consulta sem novidade ou com erro, porque a falha da consulta não descarta o download.
+ */
+export function updateView(state: UpdateState, pending: boolean): UpdateView {
+  const apply = state.status === 'ready' || state.status === 'restarting' || (pending && state.status !== 'checking');
+  // Com update pendente, "sem novidade" quer dizer que o baixado já é o mais recente: vale a mensagem de pronto.
+  const message = state.status === 'error' || state.status === 'ready' ? state.message : apply ? READY : 'message' in state ? state.message : null;
+  return {
+    action: apply ? 'apply' : 'check',
+    loading: state.status === 'checking' || state.status === 'restarting',
+    message,
+    error: state.status === 'error',
+  };
+}
 
 /** Consulta o canal e, havendo novidade, já baixa. Nunca rejeita: o erro vira estado. */
 export async function findUpdate(): Promise<UpdateState> {

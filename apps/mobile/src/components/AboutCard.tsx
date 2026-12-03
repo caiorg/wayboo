@@ -1,8 +1,8 @@
 import { useUpdates } from 'expo-updates';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
 import { Button, Card, T } from '@/components/ui';
-import { aboutInfo, applyUpdate, findUpdate, pendingState, type UpdateState } from '@/lib/appUpdates';
+import { aboutInfo, applyUpdate, findUpdate, updateView, type UpdateState } from '@/lib/appUpdates';
 import { useTheme } from '@/lib/theme';
 
 /** `onVersionPress`: toque na linha da versão, ponto de entrada de recursos escondidos (ex.: modo desenvolvedor, #225). */
@@ -11,16 +11,20 @@ export function AboutCard({ onVersionPress }: { onVersionPress?: () => void }) {
   const info = useMemo(() => aboutInfo(), []);
   const { isUpdatePending } = useUpdates();
   const [state, setState] = useState<UpdateState>({ status: 'idle' });
-  // Um update baixado na abertura aparece como pronto até o usuário procurar de novo.
-  const shown = state.status === 'idle' && info.canCheck && isUpdatePending ? pendingState() : state;
+  const view = updateView(state, info.canCheck && isUpdatePending);
 
+  // A mensagem muda sem receber foco: o leitor de tela precisa ouvir o resultado.
+  const settle = (next: UpdateState) => {
+    setState(next);
+    if ('message' in next) AccessibilityInfo.announceForAccessibility(next.message);
+  };
   const check = async () => {
     setState({ status: 'checking' });
-    setState(await findUpdate());
+    settle(await findUpdate());
   };
   const restart = async () => {
     setState({ status: 'restarting' });
-    setState(await applyUpdate());
+    settle(await applyUpdate());
   };
 
   const version = (
@@ -50,15 +54,15 @@ export function AboutCard({ onVersionPress }: { onVersionPress?: () => void }) {
       ))}
       {info.note ? <T variant="caption">{info.note}</T> : null}
       {info.canCheck ? (
-        shown.status === 'ready' || shown.status === 'restarting' ? (
-          <Button label="Reiniciar e aplicar" icon="restart" loading={shown.status === 'restarting'} onPress={() => void restart()} />
+        view.action === 'apply' ? (
+          <Button label="Reiniciar e aplicar" icon="restart" loading={view.loading} onPress={() => void restart()} />
         ) : (
-          <Button label="Procurar atualização" kind="secondary" icon="cloud-download-outline" loading={shown.status === 'checking'} onPress={() => void check()} />
+          <Button label="Procurar atualização" kind="secondary" icon="cloud-download-outline" loading={view.loading} onPress={() => void check()} />
         )
       ) : null}
-      {'message' in shown ? (
-        <T variant="caption" color={shown.status === 'error' ? t.danger : undefined}>
-          {shown.message}
+      {view.message ? (
+        <T variant="caption" color={view.error ? t.danger : undefined}>
+          {view.message}
         </T>
       ) : null}
     </Card>
