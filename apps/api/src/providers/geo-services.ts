@@ -256,17 +256,26 @@ export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: nu
   return results[0];
 }
 
+const countryNames = new Intl.DisplayNames(['pt-BR'], { type: 'region' });
+
 /**
  * O destino escolhido fica em outro país e o pedido não cita onde ele fica: "Sky Corporate" em Uberlândia não
- * pode virar rota para os EUA. Citar o nome inteiro do bairro, da cidade, do estado ou do país ("London Heathrow
- * Airport", "Sky Corporate, Pune"), ou pedir a própria cidade ("Buenos Aires"), deixa passar. Parte do nome não
- * conta: "United Bank" não cita "United States". Sem saber o país de algum dos dois, deixa passar.
+ * pode virar rota para os EUA. Citar o nome inteiro do bairro, da cidade, do estado ou do país, também em
+ * português ("London Heathrow Airport", "Sky Corporate, Pune", "Sky Corporate, Estados Unidos"), ou pedir a
+ * própria cidade ("Buenos Aires", "Londres"), deixa passar. Parte do nome não conta: "United Bank" não cita
+ * "United States", e "Santa" não pede "Santa Maria". Sem saber o país de algum dos dois, deixa passar.
  */
 export function foreignForLocalQuery(q: string, hit: GeocodeResult, homeCountry: string | null): boolean {
   if (!homeCountry || !hit.countryCode || hit.countryCode === homeCountry) return false;
-  if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) return false;
+  if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) {
+    // O nome vem no idioma local ("London" para "Londres"); só barra quando o pedido é parte do nome.
+    const words = queryWords(q);
+    const name = queryWords(hit.name);
+    if (!(words.length < name.length && words.every((w) => name.includes(w)))) return false;
+  }
   const text = ` ${norm(q)} `;
-  return !(hit.area ?? []).some((a) => norm(a) !== '' && text.includes(` ${norm(a)} `));
+  const places = [...(hit.area ?? []), countryNames.of(hit.countryCode) ?? ''];
+  return !places.some((a) => norm(a) !== '' && text.includes(` ${norm(a)} `));
 }
 
 const countryCache = ttlCache<string | null>(24 * 60 * 60_000, 5000);

@@ -19,8 +19,8 @@ Só quando a consulta regional do Photon volta vazia. Nesse caso a busca já esp
 | Foursquare Places API | 10 mil chamadas Pro por mês grátis; depois US$ 15 por mil (tabela oficial, com divergência entre páginas) | Conta e cartão; ler regras de cache | Texto buscado e posição vão para a Foursquare |
 | TomTom Search | 2.500 requisições por dia grátis | Cache só pelo tempo dos cabeçalhos da resposta, segundo resumos de terceiros; termos oficiais não lidos | Texto e posição vão para a TomTom |
 | HERE Geocoding and Search | 30 mil transações por mês grátis no Base Plan | Geocodificação permanente fora do Base Plan; cartão exigido | Texto e posição vão para a HERE |
-| Mapbox Search Box | 500 a 2.500 sessões por mês grátis, conforme o preço vigente | Guardar resultado exige geocodificação permanente, paga desde a primeira chamada | Texto e posição vão para a Mapbox |
-| Google Places (Text Search Pro) | 5 mil por mês grátis; depois US$ 32 por mil | Só o `place_id` pode ficar em cache; restrições de uso com mapa que não é do Google em outras APIs; a seção do Places não foi lida | Texto e posição vão para o Google |
+| Mapbox Search Box | 500 a 2.500 sessões por mês grátis, conforme o preço vigente | Resultado só para uso temporário; guardar posição exige contato com vendas. A documentação lista cobertura de EUA, Canadá e Europa, sem o Brasil. Não testado em Uberlândia, porque exige conta | Texto e posição vão para a Mapbox |
+| Google Places (Text Search Pro) | 5 mil por mês grátis; depois US$ 32 por mil | `place_id` pode ser guardado sem prazo; latitude e longitude, por até 30 dias corridos. Proíbe usar as coordenadas em análise de ponto em polígono | Texto e posição vão para o Google |
 
 Os números das APIs pagas mudam com frequência e algumas páginas se contradizem. Conferir na página oficial antes de decidir.
 
@@ -39,4 +39,6 @@ Os números das APIs pagas mudam com frequência e algumas páginas se contradiz
 - [TomTom: preços](https://developer.tomtom.com/pricing)
 - [HERE: Base Plan](https://developers.here.com/plans)
 - [Mapbox: preços](https://www.mapbox.com/pricing/)
+- [Mapbox: Search Box API](https://docs.mapbox.com/api/search/search-box/)
+- [Google: políticas da Places API](https://developers.google.com/maps/documentation/places/web-service/policies)
 - [Overture Maps: guia de Places](https://docs.overturemaps.org/guides/places)

@@ -96,8 +96,9 @@ export function SearchPanel({
   };
 
   const showList = open && q.trim().length >= 3;
-  // Nada perto: o Enter não escolhe um lugar a milhares de km; vai ao copiloto, que diz que não achou.
-  const noneNear = results.length > 0 && results.every((r) => r.distanceM !== undefined && r.distanceM > NEARBY_M);
+  // Primeiro resultado longe: o Enter não escolhe um lugar a milhares de km; vai ao copiloto, que diz que não achou.
+  const far = (r: GeocodeResult) => r.distanceM !== undefined && r.distanceM > NEARBY_M;
+  const noneNear = results.length > 0 && results.every(far);
   const showHint = open && !showList;
   const maxHeight = listMaxHeight(height, keyboardTop, listTop, insets.bottom);
 
@@ -121,7 +122,7 @@ export function SearchPanel({
           value={q}
           onChangeText={setQ}
           onFocus={() => onOpenChange(true)}
-          onSubmitEditing={() => (results[0] && !noneNear && !NATURAL.test(q) ? pick(results[0]) : ask())}
+          onSubmitEditing={() => (results[0] && !far(results[0]) && !NATURAL.test(q) ? pick(results[0]) : ask())}
           placeholder="Para onde?"
           placeholderTextColor={t.textMuted}
           returnKeyType="search"
@@ -192,7 +193,7 @@ export function SearchPanel({
               <View style={{ flex: 1 }}>
                 <T numberOfLines={1}>{r.name}</T>
                 {r.label || r.distanceM !== undefined ? (
-                  <T variant="caption" numberOfLines={1}>
+                  <T variant="caption" numberOfLines={far(r) ? 2 : 1}>
                     {[r.distanceM !== undefined ? formatDistancePtBR(r.distanceM) : null, r.label].filter(Boolean).join(' · ')}
                   </T>
                 ) : null}

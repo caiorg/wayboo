@@ -309,6 +309,21 @@ describe('foreignForLocalQuery', () => {
     expect(foreignForLocalQuery('Buenos Aires', ba, 'BR')).toBe(false);
   });
 
+  it('cidade pedida pelo nome em português passa', () => {
+    const london: GeocodeResult = { ...sky, name: 'London', label: 'England · United Kingdom', category: 'place:city', countryCode: 'GB' };
+    expect(foreignForLocalQuery('Londres', london, 'BR')).toBe(false);
+  });
+
+  it('pedido que é só parte do nome da cidade não passa', () => {
+    const sm: GeocodeResult = { ...sky, name: 'Santa Maria', label: 'Bulacan · Philippines', category: 'place:town', countryCode: 'PH', area: ['Bulacan', 'Philippines'] };
+    expect(foreignForLocalQuery('Santa', sm, 'BR')).toBe(true);
+    expect(foreignForLocalQuery('Santa Maria', sm, 'BR')).toBe(false);
+  });
+
+  it('país citado em português passa', () => {
+    expect(foreignForLocalQuery('Sky Corporate, Estados Unidos', sky, 'BR')).toBe(false);
+  });
+
   it('sem o país de origem ou do destino, passa', () => {
     expect(foreignForLocalQuery('Sky Corporate', sky, null)).toBe(false);
     expect(foreignForLocalQuery('Sky Corporate', { ...sky, countryCode: undefined }, 'BR')).toBe(false);
