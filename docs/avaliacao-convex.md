@@ -9,8 +9,8 @@ Recomendação: não adotar. Prioridade sugerida: Low.
 O Convex daria assinaturas reativas, cron e funções com transação sem código de infraestrutura. Para o Wayboo, isso resolve pouco. O único ponto com atualização periódica no app é a lista de alertas, que hoje faz polling a cada 60 s. Em troca, a migração quebraria três coisas que o projeto já tem:
 
 1. A promessa do self-host de que nada sai da máquina passa a depender de desligar o beacon, de um segundo backend e de um passo de deploy de funções com a CLI do Convex.
-2. As garantias de `docs/privacidade.md` ("apagado 24 horas depois", exclusão e exportação numa transação) deixam de valer como estão escritas.
-3. No Convex Cloud, os dados iriam para os EUA, sem região na América do Sul e sem LGPD no DPA.
+2. As garantias de `docs/privacidade.md` ("apagado 24 horas depois", exclusão numa transação, exportação completa) deixam de valer como estão escritas.
+3. No Convex Cloud, os dados iriam para a região escolhida (EUA, Irlanda, Austrália ou Canadá). Nenhuma fica na América do Sul, e o DPA não cita a LGPD.
 
 ## Como o backend funciona hoje
 
@@ -19,7 +19,7 @@ O Convex daria assinaturas reativas, cron e funções com transação sem códig
 - Com o opt-in coletivo, cada lote relê até 20 min de amostras da viagem e o plano, mede os trechos terminados e grava em `live_obs` (`recordLiveTraffic` em `apps/api/src/services/trips.ts:160`).
 - O plano carrega as estatísticas por trecho com `seg IN (...)` em blocos de 400 (`loadStats`), para o usuário e para o agregado, e as observações ao vivo dos mesmos trechos.
 - Alertas usam caixa de latitude e longitude (`alertsInBox`, índice `alerts_geo`). O app consulta a cada 60 s (`apps/mobile/src/app/index.tsx:177`).
-- Retenção: uma rodada ao subir e a cada hora apaga rastro, planos, alertas expirados, rotas de rotina e `live_obs` vencidas (`purgeExpiredTraces`). Exportar e apagar percorrem a mesma lista `USER_TABLES` numa transação.
+- Retenção: uma rodada ao subir e a cada hora apaga rastro, planos, alertas expirados, rotas de rotina e `live_obs` vencidas (`purgeExpiredTraces`). Exportar e apagar percorrem a mesma lista `USER_TABLES`. A exclusão roda numa transação (`deleteUserData`). A exportação (`exportUserData`) não abre transação, mas lê as tabelas em sequência síncrona num só processo, então nenhuma escrita entra entre as leituras.
 
 ## O que o Convex resolveria
 
@@ -87,7 +87,7 @@ O próprio guia diz "Self hosting is not for everyone" e recomenda Postgres ou M
 - Volume de amostras: até 3.600 documentos por hora de navegação por usuário. Cada lote é uma mutation, o que cabe nos limites. O custo aparece no I/O (próxima seção).
 - Agregação do ao vivo: o componente `aggregate` faz contagem e soma, mas não média ponderada com decaimento. A agregação continuaria em `packages/core`, lida por query. A reatividade só ajuda se o app assinar os trechos da rota.
 - Testes: `convex-test` é um mock em JavaScript, sem cron e sem os limites de tamanho e tempo. Testar contra o backend local é possível, mas o guia o chama de "more involved" e diz que o tempo não pode ser controlado. Os 187 testes da API teriam de ser reescritos.
-- Uso offline: o cliente React refaz as mutations até o servidor confirmar e reconecta sozinho. A documentação não diz que a fila sobrevive a reiniciar o app nem que o cache de consultas persiste. É o mesmo que o app tem hoje, com o rastro em memória (`Trace` em `navigation.ts`). Não há ganho.
+- Uso offline: o cliente React refaz as mutations até o servidor confirmar e reconecta sozinho. A documentação não diz que a fila sobrevive a reiniciar o app nem que o cache de consultas persiste. O app já faz mais que isso. `persistTrip` grava no aparelho o lote ainda não confirmado, e `resumeNavigation` o restaura e reenvia ao reabrir o app (`apps/mobile/src/lib/navigation.ts`). Com o Convex, essa persistência própria continuaria necessária. Não há ganho.
 
 ## Custo
 
@@ -107,7 +107,8 @@ Estimativa de volume, com hipóteses nossas, sem medição: 2 viagens de 30 min 
 | --- | --- | --- |
 | Chamadas (240 lotes por hora, mais plano, início, fim e alertas) | cerca de 6.000 | Free: cerca de 160 usuários. Professional: cerca de 4.000. |
 | I/O de escrita das amostras (79.200 documentos) | cerca de 16 MB | Free: cerca de 60 usuários. |
-| I/O de leitura do ao vivo, só com opt-in (cada lote relê até 1.200 amostras, cerca de 180 KB, mais o plano) | cerca de 1 GB | Free: 1 usuário com opt-in esgota o mês. Professional: cerca de 50 usuários com opt-in; com 1.000, cerca de US$ 190/mês só de I/O. |
+| I/O de leitura das amostras no ao vivo, só com opt-in. A janela começa vazia e chega a 1.200 amostras aos 20 min, então numa viagem de 30 min cada lote relê em média 800 amostras, cerca de 120 KB | cerca de 0,63 GB | Free: menos de 2 usuários com opt-in esgotam o mês. Professional: cerca de 80 usuários com opt-in; com 1.000, cerca de US$ 115/mês. |
+| I/O de leitura do plano no ao vivo (cada lote lê o documento inteiro do plano, com a geometria das rotas) | não medido | Cada 100 KB de plano somam cerca de 0,5 GB/mês por usuário com opt-in. |
 
 O documento do Convex sobre tempo real diz que leituras em cache não pagam I/O, mas mutations não usam esse cache. A releitura do ao vivo poderia ser reescrita de forma incremental. Hoje isso não é problema, porque o SQLite local não cobra por leitura.
 
