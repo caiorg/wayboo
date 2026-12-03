@@ -1,7 +1,7 @@
 import { haversine, LIVE_WINDOW_MS, type Brief, type Coord, type LatLon, type PlanResponse, type RoadAlert, type StopSuggestion, type Suggestion } from '@wayboo/core';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MapView } from '@/components/map/MapView';
 import { freshSlowSpots, type CameraCommand, type MapData } from '@/components/map/mapData';
@@ -51,6 +51,7 @@ export default function MapScreen() {
   const [stops, setStops] = useState<StopSuggestion[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -523,8 +524,12 @@ export default function MapScreen() {
         </>
       ) : (
         <>
+          {searchOpen ? (
+            // Cobre o mapa, os botões e o painel de baixo: tocar fora fecha a busca. O leitor de tela usa a seta do campo.
+            <Pressable style={styles.searchBackdrop} onPress={() => setSearchOpen(false)} accessible={false} focusable={false} />
+          ) : null}
           <View style={[styles.top, { paddingTop: insets.top + 10 }, wide && { width: 440 }]} pointerEvents="box-none">
-            <SearchPanel near={here} onPick={onPick} onAsk={(text) => void ask(text)} busy={busy} />
+            <SearchPanel near={here} onPick={onPick} onAsk={(text) => void ask(text)} busy={busy} open={searchOpen} onOpenChange={setSearchOpen} />
           </View>
 
           <View style={[styles.fabs, { top: insets.top + FAB_TOP }]} pointerEvents="box-none">
@@ -617,6 +622,7 @@ export default function MapScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 12, zIndex: 10 },
+  searchBackdrop: { ...StyleSheet.absoluteFill, zIndex: 9 },
   fabs: { position: 'absolute', right: 12, gap: FAB_GAP },
   bottomPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12 },
   sidePanel: { position: 'absolute', left: SIDE_PANEL_LEFT, width: SIDE_PANEL_WIDTH, maxHeight: '85%' },
