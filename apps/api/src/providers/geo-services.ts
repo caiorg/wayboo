@@ -14,6 +14,8 @@ export interface GeocodeResult {
   distanceM?: number;
   /** Código ISO do país em maiúsculas ("BR"), quando o Photon informa. */
   countryCode?: string;
+  /** Bairro, cidade, estado e país, separados por espaço: o copiloto confere se o pedido citou onde o lugar fica. */
+  area?: string;
 }
 
 interface PhotonFeature {
@@ -58,6 +60,9 @@ function toResult(f: PhotonFeature, housenumber?: string, near?: LatLon): Geocod
     category: p.osm_key && p.osm_value ? `${p.osm_key}:${p.osm_value}` : null,
     ...(distanceM !== undefined && { distanceM }),
     ...(p.countrycode && { countryCode: p.countrycode.toUpperCase() }),
+    ...((p.district || p.city || p.state || p.country) && {
+      area: [p.district, p.city, p.state, p.country].filter(Boolean).join(' '),
+    }),
   };
 }
 
@@ -252,16 +257,16 @@ export function bestMatch(q: string, results: GeocodeResult[], origin: { lat: nu
 }
 
 /**
- * O destino escolhido fica em outro país e o pedido não cita lugar nenhum além do nome dele: "Sky Corporate"
- * em Uberlândia não pode virar rota para os EUA. Citar a cidade ou o país ("Times Square Nova York"), ou pedir
- * a própria cidade ("Buenos Aires"), deixa passar. Sem saber o país de algum dos dois, deixa passar.
+ * O destino escolhido fica em outro país e o pedido não cita onde ele fica: "Sky Corporate" em Uberlândia não
+ * pode virar rota para os EUA. Citar o bairro, a cidade, o estado ou o país ("London Heathrow Airport",
+ * "Times Square Nova York"), ou pedir a própria cidade ("Buenos Aires"), deixa passar. Sem saber o país de
+ * algum dos dois, deixa passar.
  */
 export function foreignForLocalQuery(q: string, hit: GeocodeResult, homeCountry: string | null): boolean {
   if (!homeCountry || !hit.countryCode || hit.countryCode === homeCountry) return false;
   if (hit.category?.startsWith('place:') || hit.category?.startsWith('boundary:')) return false;
-  const name = new Set(norm(hit.name).split(' '));
-  const label = new Set(norm(hit.label).split(' '));
-  return !queryWords(q).some((w) => !name.has(w) && label.has(w));
+  const area = new Set(norm(hit.area ?? '').split(' '));
+  return !queryWords(q).some((w) => area.has(w));
 }
 
 const countryCache = ttlCache<string | null>(24 * 60 * 60_000, 5000);

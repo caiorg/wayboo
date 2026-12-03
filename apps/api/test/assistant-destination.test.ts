@@ -31,6 +31,7 @@ const pune: GeocodeResult = {
   category: 'building:commercial',
   distanceM: 14_000_000,
   countryCode: 'IN',
+  area: 'Pune Maharashtra India',
 };
 const ask = (text: string) => assistant('u1', text, UDI, TZ, () => {});
 
@@ -49,11 +50,11 @@ describe('assistente com destino longe', () => {
     expect(r.message).toMatch(/^Não encontrei "Sky Corporate" perto de você\. .* 14000 km, em Pune, Maharashtra, India\./);
   });
 
-  it('usa o país de um resultado perto sem consultar o reverse', async () => {
-    const near: GeocodeResult = { name: 'Sky Lanches', label: 'Uberlândia', lat: -18.92, lon: -48.28, category: null, distanceM: 500, countryCode: 'BR' };
-    geocode.mockResolvedValue([pune, near]);
+  it('perto da fronteira, o país vem do reverse da origem, não de um resultado perto', async () => {
+    const neighbor: GeocodeResult = { name: 'Sky Bar', label: 'Rivera', lat: -18.92, lon: -48.28, category: null, distanceM: 5000, countryCode: 'UY' };
+    geocode.mockResolvedValue([{ ...pune, countryCode: 'UY' }, neighbor]);
     await ask('me leva pro Sky Corporate');
-    expect(countryAt).not.toHaveBeenCalled();
+    expect(countryAt).toHaveBeenCalledWith(UDI);
     expect(plan).not.toHaveBeenCalled();
   });
 

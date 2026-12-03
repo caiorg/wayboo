@@ -178,7 +178,7 @@ describe('geocode', () => {
     const us = feature(-97.74, 30.27, { name: 'Sky Corporate', city: 'Austin', state: 'Texas', country: 'United States', countrycode: 'us' });
     photon((p) => ({ features: p.has('bbox') ? [udi] : [us] }));
     const r = await geocode('shopping l', UDI);
-    expect(r[0]).toMatchObject({ name: 'Center Shopping', label: 'Uberlândia', countryCode: 'BR' });
+    expect(r[0]).toMatchObject({ name: 'Center Shopping', label: 'Uberlândia', countryCode: 'BR', area: 'Uberlândia Brasil' });
     expect(r[0]!.distanceM).toBeLessThan(1000);
     expect(r[1]).toMatchObject({ label: 'Austin · Texas · United States', countryCode: 'US' });
     expect(r[1]!.distanceM).toBeGreaterThan(7_000_000);
@@ -268,6 +268,7 @@ describe('foreignForLocalQuery', () => {
     lon: -97.74,
     category: 'building:commercial',
     countryCode: 'US',
+    area: 'Austin Texas United States',
   };
 
   it('pedido só com o nome do lugar e destino em outro país', () => {
@@ -277,6 +278,16 @@ describe('foreignForLocalQuery', () => {
   it('pedido que cita a cidade ou o país do destino passa', () => {
     expect(foreignForLocalQuery('Sky Corporate Austin', sky, 'BR')).toBe(false);
     expect(foreignForLocalQuery('Sky Corporate Texas', sky, 'BR')).toBe(false);
+  });
+
+  it('cidade que também está no nome do lugar conta como citada', () => {
+    const lhr: GeocodeResult = { ...sky, name: 'London Heathrow Airport', label: 'London · England · United Kingdom', area: 'London England United Kingdom', countryCode: 'GB' };
+    expect(foreignForLocalQuery('London Heathrow Airport', lhr, 'BR')).toBe(false);
+  });
+
+  it('palavra da rua não conta como lugar citado', () => {
+    const onStreet: GeocodeResult = { ...sky, label: 'Corporate Avenue · Austin · Texas · United States' };
+    expect(foreignForLocalQuery('Sky Corporate', onStreet, 'BR')).toBe(true);
   });
 
   it('destino no mesmo país passa, mesmo longe', () => {

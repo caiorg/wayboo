@@ -85,9 +85,8 @@ export async function assistant(
     const hit = bestMatch(intent.destinationQuery, results, origin);
     if (!hit) return fail(`Não encontrei "${intent.destinationQuery}".`);
     if (hit.distanceM !== undefined && hit.distanceM > NEARBY_M) {
-      // O país de um resultado perto evita o reverse; só sem nenhum a busca consulta o Photon de novo.
-      const home = results.find((r) => r.distanceM !== undefined && r.distanceM <= NEARBY_M && r.countryCode)?.countryCode;
-      if (foreignForLocalQuery(intent.destinationQuery, hit, home ?? (await countryAt(origin)))) {
+      // O país vem do reverse da origem, não de um resultado perto: perto da fronteira ele pode ser do país vizinho.
+      if (foreignForLocalQuery(intent.destinationQuery, hit, await countryAt(origin))) {
         return fail(
           `Não encontrei "${intent.destinationQuery}" perto de você. O lugar com esse nome fica a ${formatDistancePtBR(hit.distanceM)}${hit.label ? `, em ${hit.label.replaceAll(' · ', ', ')}` : ''}. Se for esse, peça de novo com a cidade ou o país.`,
         );
