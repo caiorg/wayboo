@@ -104,12 +104,15 @@ const holidayEnv = parseEnv(HolidayEnv);
 
 /** Servidores públicos da FOSSGIS. Os termos limitam cada cliente a 1 req/s (docs/self-host.md). */
 const PUBLIC_VALHALLA_HOSTS = ['valhalla1.openstreetmap.de', 'valhalla2.openstreetmap.de'];
-const valhallaUrl = (env.VALHALLA_URL ?? 'https://valhalla1.openstreetmap.de').replace(/\/$/, '');
-const valhallaPublic = URL.canParse(valhallaUrl) && PUBLIC_VALHALLA_HOSTS.includes(new URL(valhallaUrl).hostname);
-
-/** Chamadas por segundo ao Valhalla. Vazio: 1 no servidor público, sem limite (0) em outro. */
-const ValhallaEnv = z.object({ VALHALLA_MAX_RPS: optionalText.pipe(z.coerce.number<string>().finite().nonnegative().optional()) });
-const valhallaMaxRps = parseEnv(ValhallaEnv).VALHALLA_MAX_RPS ?? (valhallaPublic ? 1 : 0);
+/** `VALHALLA_MAX_RPS` vazio: 1 no servidor público, sem limite (0) em outro. */
+const ValhallaEnv = z.object({
+  VALHALLA_URL: optionalText.pipe(z.url({ protocol: /^https?$/ }).optional()),
+  VALHALLA_MAX_RPS: optionalText.pipe(z.coerce.number<string>().finite().nonnegative().optional()),
+});
+const valhallaEnv = parseEnv(ValhallaEnv);
+const valhallaUrl = (valhallaEnv.VALHALLA_URL ?? 'https://valhalla1.openstreetmap.de').replace(/\/$/, '');
+const valhallaPublic = PUBLIC_VALHALLA_HOSTS.includes(new URL(valhallaUrl).hostname);
+const valhallaMaxRps = valhallaEnv.VALHALLA_MAX_RPS ?? (valhallaPublic ? 1 : 0);
 if (valhallaPublic && (valhallaMaxRps === 0 || valhallaMaxRps > 1)) {
   throw new Error('VALHALLA_MAX_RPS precisa ser maior que 0 e no máximo 1 com o Valhalla público da FOSSGIS, que aceita 1 req/s.');
 }

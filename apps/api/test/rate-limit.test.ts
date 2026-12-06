@@ -199,6 +199,18 @@ describe('spacingQueue', () => {
     expect(await q.acquire(0, 0)).toBe(true);
   });
 
+  it('quem passou do prazo e o timer ainda não tirou da fila não conta na espera', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const start = Date.now();
+    void q.acquire(0, 5000);
+    const late = q.acquire(0, 1000);
+    vi.setSystemTime(start + 1100);
+    // Sem o vencido na conta, a vez está livre agora.
+    expect(await q.acquire(0, 0)).toBe(true);
+    expect(await late).toBe(false);
+  });
+
   it('quem é empurrado para depois do prazo desiste no prazo e libera a vez', async () => {
     vi.useFakeTimers();
     const q = spacingQueue(1000);

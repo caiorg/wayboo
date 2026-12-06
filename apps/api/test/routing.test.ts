@@ -1,7 +1,7 @@
 import type { Coord } from '@wayboo/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config';
-import { MAX_TRACES_IN_FLIGHT, PLAN_BUDGET_MS, valhalla } from '../src/providers/routing';
+import { MAX_TRACES_IN_FLIGHT, valhalla } from '../src/providers/routing';
 import type { HttpError } from '../src/providers/http';
 import { encodePolyline } from './helpers';
 
@@ -224,18 +224,19 @@ describe('roteador Valhalla: limite de velocidade', () => {
     expect(r!.speedLimits).toEqual([{ beginIdx: 0, endIdx: MAX_TRACES_IN_FLIGHT, kmh: 110 }]);
   });
 
-  it('rota que demora volta sem limites antes do prazo do app', async () => {
+  it('com a rota demorada, a consulta dos limites recebe só o que sobra do prazo do app', async () => {
     vi.useFakeTimers();
+    // O `fetchJson` cancela cada chamada com `AbortSignal.timeout`; o espião registra o prazo dado a ela.
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
     try {
-      traceHandler = (b) => json(traceOf(String(b.encoded_polyline), [{ speed_limit: 60, begin_shape_index: 0, end_shape_index: 10 }]));
-      // Sobra menos que o mínimo para a consulta dos limites antes de `PLAN_BUDGET_MS`.
-      routeDelayMs = PLAN_BUDGET_MS - 500;
+      routeDelayMs = 19_500;
       const pending = route();
       await vi.advanceTimersByTimeAsync(routeDelayMs);
-      const [r] = await pending;
-      expect(traces).toHaveLength(0);
-      expect(r!.speedLimits).toBeUndefined();
+      await pending;
+      // `/route` com os 20 s inteiros; os limites terminam até 23 s, então sobram 3,5 s dos 4 s de costume.
+      expect(timeouts.mock.calls).toEqual([[20_000], [3500]]);
     } finally {
+      timeouts.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -277,6 +278,8 @@ describe('roteador Valhalla: fila de 1 req/s', () => {
     expect(await maxRps({ VALHALLA_MAX_RPS: '0.5' })).toBe(0.5);
     await expect(maxRps({ VALHALLA_MAX_RPS: '2' })).rejects.toThrow('VALHALLA_MAX_RPS');
     await expect(maxRps({ VALHALLA_MAX_RPS: '0' })).rejects.toThrow('VALHALLA_MAX_RPS');
+    await expect(maxRps({ VALHALLA_URL: 'valhalla1.openstreetmap.de' })).rejects.toThrow('VALHALLA_URL');
+    await expect(maxRps({ VALHALLA_URL: 'ftp://valhalla.test' })).rejects.toThrow('VALHALLA_URL');
   });
 
   it('faz uma chamada por segundo e põe as rotas na frente dos limites de velocidade', async () => {
@@ -291,6 +294,19 @@ describe('roteador Valhalla: fila de 1 req/s', () => {
       ['/trace_attributes', 2000],
       ['/trace_attributes', 3000],
     ]);
+  });
+
+  it('a espera na fila sai do prazo do /route', async () => {
+    const v = await limited();
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const done = Promise.all([v.route(A, OPTIONS, 0, { speedLimits: false }), v.route(A, OPTIONS, 0, { speedLimits: false })]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await done;
+      expect(timeouts.mock.calls).toEqual([[20_000], [19_000]]);
+    } finally {
+      timeouts.mockRestore();
+    }
   });
 
   it('com a fila mais longa que o prazo, a rota responde 503 na hora', async () => {

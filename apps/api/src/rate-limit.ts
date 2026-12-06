@@ -99,11 +99,15 @@ export function spacingQueue(intervalMs: number) {
     w.resolve(ok);
   };
 
+  /** Timer atrasado: quem passou do prazo sai sem gastar a vez nem contar na espera dos outros. */
+  const dropExpired = (now: number) => {
+    for (const w of queue.filter((q) => q.deadline < now)) leave(w, false);
+  };
+
   function drain() {
     timer = null;
     const now = Date.now();
-    // Timer atrasado: quem passou do prazo sai sem gastar a vez.
-    while (queue[0] && queue[0].deadline < now) leave(queue[0], false);
+    dropExpired(now);
     const next = queue[0];
     if (!next) return;
     const wait = lastAt + intervalMs - now;
@@ -119,6 +123,7 @@ export function spacingQueue(intervalMs: number) {
   return {
     acquire(priority: number, maxWaitMs: number): Promise<boolean> {
       const now = Date.now();
+      dropExpired(now);
       const ahead = queue.filter((w) => w.priority <= priority).length;
       const wait = Math.max(0, lastAt + intervalMs - now) + ahead * intervalMs;
       if (wait > maxWaitMs) return Promise.resolve(false);
