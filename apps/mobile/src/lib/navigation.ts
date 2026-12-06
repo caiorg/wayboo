@@ -24,6 +24,7 @@ import { create } from 'zustand';
 import { clearActiveTrip, loadActiveTrip, saveActiveTrip } from './activeTrip';
 import { api, ApiError } from './api';
 import { BACKGROUND_LOCATION_SUPPORTED, startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
+import { askNotificationPermission } from './notificationPermission';
 import { useLocationStore } from './location';
 import { normalizeApiUrl, useSettings } from './store';
 import { activateVoiceAudio, deactivateVoiceAudio } from './voiceAudioSession';
@@ -422,7 +423,7 @@ export async function startNavigation(plan: PlanResponse, routeIndex: number, si
     return;
   }
 
-  startBackground(plan.destinationName, gen);
+  void startBackground(plan.destinationName, gen, true);
   void persistTrip();
 
   try {
@@ -444,12 +445,17 @@ export async function startNavigation(plan: PlanResponse, routeIndex: number, si
   followLocation(t);
 }
 
-/** Inicia já, com o app na tela: o Android recusa o serviço em primeiro plano depois que o app sai dela. */
-function startBackground(destinationName: PlanResponse['destinationName'], gen: number) {
+/**
+ * Inicia já, com o app na tela: o Android recusa o serviço em primeiro plano depois que o app sai dela. Com
+ * `askNotifications` (Iniciar, não a retomada), pede antes a permissão da notificação do serviço, com o app ainda na tela.
+ */
+async function startBackground(destinationName: PlanResponse['destinationName'], gen: number, askNotifications = false) {
   if (!BACKGROUND_LOCATION_SUPPORTED || !useSettings.getState().backgroundNav) return;
-  void startBackgroundLocation(destinationName).then((ok) => {
-    if (!ok && gen === sessionGen && !useNavSession.getState().error) useNavSession.setState({ error: BACKGROUND_UNAVAILABLE });
-  });
+  if (askNotifications) await askNotificationPermission();
+  // Encerrada durante o pedido: não liga o GPS em segundo plano sem navegação.
+  if (gen !== sessionGen) return;
+  const ok = await startBackgroundLocation(destinationName);
+  if (!ok && gen === sessionGen && !useNavSession.getState().error) useNavSession.setState({ error: BACKGROUND_UNAVAILABLE });
 }
 
 /** Liga a navegação real ao GPS e ao envio periódico do rastro, que também grava a viagem. */
@@ -499,7 +505,7 @@ export async function resumeNavigation(): Promise<boolean> {
     error: null,
   });
   acquireKeepAwake();
-  startBackground(saved.plan.destinationName, sessionGen);
+  void startBackground(saved.plan.destinationName, sessionGen);
   followLocation(t);
   return true;
 }

@@ -171,6 +171,12 @@ const settingsStorage: PersistStorage<Settings> = {
 
 export type ThemePref = 'system' | 'light' | 'dark';
 
+/**
+ * Pedido da permissão de notificações no Android 13+ (`notificationPermission.ts`). `explained`: a explicação já
+ * apareceu. `blocked`: o usuário recusou de vez e o sistema não mostra mais o pedido.
+ */
+export type NotificationPrompt = 'none' | 'explained' | 'blocked';
+
 /** Mesma forma na chave das credenciais e no envio: `https://x/` e `https://x` são o mesmo servidor. */
 export function normalizeApiUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
@@ -214,6 +220,7 @@ interface Settings {
   voice: boolean;
   /** Seguir navegando com a tela bloqueada: GPS em segundo plano só durante a navegação real. */
   backgroundNav: boolean;
+  notificationPrompt: NotificationPrompt;
   theme: ThemePref;
   avoidTolls: boolean;
   avoidHighways: boolean;
@@ -250,6 +257,7 @@ export const useSettings = create<Settings>()(
       serverMap: null,
       voice: true,
       backgroundNav: true,
+      notificationPrompt: 'none',
       theme: 'system',
       avoidTolls: false,
       avoidHighways: false,
