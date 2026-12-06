@@ -17,8 +17,8 @@
 ## TL;DR
 
 - **Previsão que aprende.** O Wayboo mede quanto você leva em cada trecho de rua, por dia útil, sábado ou domingo e por faixa de 30 minutos, e usa isso na próxima previsão de chegada.
-- **Servidor seu.** `docker compose up` sobe API, rotas, busca e mapa numa máquina sua. Depois do preparo, saem da máquina só o clima, que é opcional, e a IA, se você usar um provedor remoto.
-- **Poucos dados.** Não há nome, e-mail nem telefone. No padrão, o rastro GPS sai do banco na primeira limpeza horária depois de 24 horas do fim da viagem. Ajustes exporta ou apaga tudo com um toque.
+- **Servidor seu.** `docker compose up` sobe API, rotas, busca e mapa numa máquina sua. Depois do preparo, só três coisas saem da máquina: o clima, que é opcional, a IA, se o provedor for remoto, e a renovação do certificado, se você usar HTTPS com domínio.
+- **Poucos dados.** Não há nome, e-mail nem telefone. No padrão, o rastro GPS sai do banco na primeira limpeza horária depois de 24 horas do fim da viagem. Ajustes exporta ou apaga seus dados com um toque.
 - **Trânsito ao vivo com opt-in.** Com os valores padrão, um trecho só aparece quando pelo menos 3 contas, fora a de quem pede a rota, passaram por ele nos últimos 15 minutos.
 - **IA opcional.** O copiloto usa Anthropic, OpenAI, OpenRouter ou um Ollama local. Sem IA, ele segue regras fixas.
 - **Gratuito.** O código é AGPL-3.0, e o self-host é e vai continuar gratuito.
@@ -84,13 +84,13 @@ flowchart LR
 
 ### Trânsito ao vivo, só com opt-in
 
-Um trecho só muda a previsão de alguém quando pelo menos 3 contas distintas passaram por ele dentro da janela do ao vivo, sem contar a de quem pede a rota. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
+Um trecho só muda a previsão de alguém quando pelo menos 3 contas distintas, no padrão, passaram por ele dentro da janela do ao vivo, sem contar a de quem pede a rota. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
 
 ```mermaid
 flowchart LR
   G["App envia o GPS<br/>a cada 15 s"] --> S[("Rastro bruto<br/>retenção padrão de 24 h")]
   G -->|"aprendizado coletivo ligado"| O[("Uma medida por<br/>trecho e por pessoa")]
-  O --> Q{"3 contas ou mais<br/>dentro da janela?"}
+  O --> Q{"Mínimo de contas na janela?<br/>3 no padrão"}
   Q -->|sim| E["Entra no ETA<br/>e pinta o mapa"]
   Q -->|não| N["Não afeta o ETA<br/>de ninguém"]
 ```
@@ -142,7 +142,7 @@ No Android e no iOS, a chave fica no Keychain ou no Keystore. Na web, fica no ar
 ### Dados sob seu controle
 
 - O aparelho se identifica com um token aleatório de 256 bits. O servidor guarda só o hash SHA-256.
-- Em Ajustes > Privacidade, "Exportar meus dados" gera um JSON com tudo o que o servidor tem ligado a você, e "Apagar meus dados do servidor" apaga, como pede o art. 18 da LGPD.
+- Em Ajustes > Privacidade, "Exportar meus dados" gera um JSON com tudo o que o servidor tem ligado a você, e "Apagar meus dados do servidor" apaga, como pede o art. 18 da LGPD. Depois da exclusão, ficam só os alertas que você criou, sem autor, até expirarem, e o `user_id` numa lista de ids apagados, para que um backup do app não volte a usá-lo. Os detalhes estão em [`docs/privacidade.md`](docs/privacidade.md).
 - Ajustes lista os aparelhos conectados e revoga qualquer um deles, menos o último ativo. Para sair do último, apague seus dados.
 
 ### Área de desenvolvedor
@@ -205,7 +205,7 @@ flowchart LR
   API -.->|"opcional"| W["Open-Meteo<br/>clima"]
 ```
 
-Na primeira subida, o compose baixa o extrato do OpenStreetMap, gera os tiles e o grafo de rotas. Depois disso, só a consulta de clima sai da máquina. A IA também sai, se você configurar um provedor remoto em vez do Ollama.
+Na primeira subida, o compose baixa o extrato do OpenStreetMap, gera os tiles e o grafo de rotas. Depois disso, só a consulta de clima sai da máquina. A IA também sai, se você configurar um provedor remoto em vez do Ollama. Com HTTPS num domínio, o Caddy faz ainda uma chamada externa periódica para renovar o certificado.
 
 ```sh
 cp .env.example .env   # ajuste PUBLIC_URL, OSM_EXTRACT_URL e PHOTON_REGION
@@ -222,8 +222,8 @@ curl http://localhost:8080/health
 
 | Dado | Quando sai do banco |
 | --- | --- |
-| Rastro GPS bruto | Na primeira limpeza depois de `GPS_RETENTION_HOURS` horas do fim da viagem. O padrão é 24, e `0` apaga na rodada seguinte |
-| Medida do trânsito ao vivo, só com opt-in | No fim da janela do ao vivo, de 15 minutos no padrão. Revogar o opt-in apaga na hora |
+| Rastro GPS bruto | Na primeira limpeza depois de `GPS_RETENTION_HOURS` horas do fim da viagem. O padrão é 24, e `0` apaga na rodada seguinte. Uma viagem nunca encerrada conta como abandonada 24 horas depois do último envio, ou depois do prazo, se ele for maior |
+| Medida do trânsito ao vivo, só com opt-in | Depois do fim da janela do ao vivo, de 15 minutos no padrão, na leitura ou gravação seguinte ou na limpeza horária. Revogar o opt-in apaga na hora |
 | Alertas que você criou | Saem do mapa ao expirar. A linha e os votos saem `GPS_RETENTION_HOURS` horas depois |
 | Histórico de viagens, tempos aprendidos e lugares | Quando você apaga, em Ajustes > Privacidade |
 

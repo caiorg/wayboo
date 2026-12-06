@@ -17,8 +17,8 @@
 ## TL;DR
 
 - **Estimates that learn.** Wayboo times every street segment you drive, split by weekday, Saturday or Sunday and by 30-minute slot, and uses those times in your next arrival estimate.
-- **Your own server.** `docker compose up` starts the API, routing, search and map tiles on a machine you control. After the initial setup, the only requests that leave it are the optional weather lookup and AI calls, if you pick a remote provider.
-- **Minimal data.** No name, email or phone number. By default, the raw GPS trace leaves the database in the first hourly cleanup after 24 hours have passed since the trip ended. One tap in Settings exports or erases everything.
+- **Your own server.** `docker compose up` starts the API, routing, search and map tiles on a machine you control. After the initial setup, only three things leave it: the optional weather lookup, AI calls if you pick a remote provider, and certificate renewal if you use HTTPS with a domain.
+- **Minimal data.** No name, email or phone number. By default, the raw GPS trace leaves the database in the first hourly cleanup after 24 hours have passed since the trip ended. One tap in Settings exports or erases your data.
 - **Opt-in live traffic.** With the default settings, a segment shows up only after at least 3 accounts, not counting the one asking for the route, drove it in the last 15 minutes.
 - **Optional AI.** The copilot runs on Anthropic, OpenAI, OpenRouter or a local Ollama model. Without AI, it follows fixed rules.
 - **Free.** The code is AGPL-3.0, and self-hosting is free and will stay free.
@@ -87,13 +87,13 @@ flowchart LR
 
 ### Live traffic, opt-in only
 
-A segment affects anyone's estimate only after at least 3 distinct accounts drove it within the live window, not counting the account asking for the route. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+A segment affects anyone's estimate only after at least 3 distinct accounts, by default, drove it within the live window, not counting the account asking for the route. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
 
 ```mermaid
 flowchart LR
   G["App uploads GPS<br/>every 15 s"] --> S[("Raw trace<br/>24 h retention by default")]
   G -->|"crowd learning on"| O[("One measurement per<br/>segment per person")]
-  O --> Q{"3 or more accounts<br/>within the window?"}
+  O --> Q{"Account threshold met in the window?<br/>3 by default"}
   Q -->|yes| E["Feeds the ETA<br/>and colors the map"]
   Q -->|no| N["Affects no one's<br/>estimate"]
 ```
@@ -145,7 +145,7 @@ On Android and iOS the key stays in the Keychain or Keystore. On the web it sits
 ### Your data
 
 - Each device identifies itself with a random 256-bit token. The server keeps only its SHA-256 hash.
-- Under Settings > Privacy, "Exportar meus dados" produces a JSON file with everything the server has tied to you, and "Apagar meus dados do servidor" deletes it, as Article 18 of Brazil's LGPD requires.
+- Under Settings > Privacy, "Exportar meus dados" produces a JSON file with everything the server has tied to you, and "Apagar meus dados do servidor" deletes it, as Article 18 of Brazil's LGPD requires. After deletion, only two things remain: alerts you created, with no author, until they expire, and your `user_id` on a list of deleted ids, so an app backup can't bring it back. [`docs/privacidade.md`](docs/privacidade.md) has the details.
 - Settings lists your connected devices and lets you revoke any of them except the last active one. To sign out of that one, delete your data.
 
 ### Developer area
@@ -208,7 +208,7 @@ flowchart LR
   API -.->|"optional"| W["Open-Meteo<br/>weather"]
 ```
 
-On the first run, the stack downloads the OpenStreetMap extract and builds the map tiles and the routing graph. After that, the only request that leaves the machine is the weather lookup. AI requests leave too if you configure a remote provider instead of Ollama.
+On the first run, the stack downloads the OpenStreetMap extract and builds the map tiles and the routing graph. After that, the only request that leaves the machine is the weather lookup. AI requests leave too if you configure a remote provider instead of Ollama. With HTTPS on a domain, Caddy also makes a periodic outside call to renew the certificate.
 
 ```sh
 cp .env.example .env   # set PUBLIC_URL, OSM_EXTRACT_URL and PHOTON_REGION
@@ -225,8 +225,8 @@ curl http://localhost:8080/health
 
 | Data | When it leaves the database |
 | --- | --- |
-| Raw GPS trace | In the first cleanup after `GPS_RETENTION_HOURS` hours have passed since the trip ended. The default is 24, and `0` deletes it in the next pass |
-| Live traffic measurement, opt-in only | At the end of the live window, 15 minutes by default. Turning off the opt-in deletes it right away |
+| Raw GPS trace | In the first cleanup after `GPS_RETENTION_HOURS` hours have passed since the trip ended. The default is 24, and `0` deletes it in the next pass. A trip that never ends counts as abandoned 24 hours after its last upload, or after the retention period if that is longer |
+| Live traffic measurement, opt-in only | After the live window ends, 15 minutes by default, on the next read or write or in the hourly cleanup. Turning off the opt-in deletes it right away |
 | Alerts you created | They leave the map when they expire. The row and its votes go `GPS_RETENTION_HOURS` hours later |
 | Trip history, learned times and places | When you delete them under Settings > Privacy |
 
