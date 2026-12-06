@@ -9,7 +9,10 @@ const MESSAGE =
   'A navegação continua com a tela bloqueada e mostra uma notificação para você voltar ao mapa com um toque. ' +
   'Permita as notificações para vê-la. Sem elas, a navegação funciona do mesmo jeito.';
 
-/** Explicação antes do primeiro pedido do sistema. O `rationale` do `PermissionsAndroid` só aparece depois de uma recusa. */
+/**
+ * Explicação antes do primeiro pedido do sistema. O `rationale` do `PermissionsAndroid` não serve: só aparece depois de
+ * uma recusa e repetiria a explicação a cada pedido seguinte.
+ */
 function explain(): Promise<void> {
   return new Promise((resolve) => {
     Alert.alert(TITLE, MESSAGE, [{ text: 'Continuar', onPress: () => resolve() }], { cancelable: false });
@@ -32,7 +35,8 @@ export async function askNotificationPermission(): Promise<void> {
       await explain();
       set({ notificationPrompt: 'explained' });
     }
-    const result = await PermissionsAndroid.request(permission, { title: TITLE, message: MESSAGE, buttonPositive: 'Continuar' });
+    // O RN só entrega o resultado com a Activity em primeiro plano: quem chama pode ligar o serviço em seguida.
+    const result = await PermissionsAndroid.request(permission);
     // O RN devolve `never_ask_again` sempre que o Android não pede justificativa, o que inclui fechar o diálogo sem
     // escolher antes de qualquer recusa. A primeira recusa devolve `denied`; só um `never_ask_again` depois dela é definitivo.
     if (result === PermissionsAndroid.RESULTS.DENIED) set({ notificationPrompt: 'denied' });

@@ -65,7 +65,8 @@ describe('askNotificationPermission no Android 13+', () => {
     expect(order).toEqual(['explicação', 'pedido']);
     expect(alert.mock.calls[0]?.[1]).toMatch(/continua com a tela bloqueada/);
     expect(alert.mock.calls[0]?.[3]).toEqual({ cancelable: false });
-    expect(request).toHaveBeenCalledWith(PERMISSION, expect.objectContaining({ title: 'Navegar com a tela bloqueada' }));
+    // Sem `rationale`: o diálogo do RN repetiria a explicação nos pedidos seguintes.
+    expect(request).toHaveBeenCalledWith(PERMISSION);
     expect(useSettings.getState().notificationPrompt).toBe('explained');
   });
 
@@ -120,7 +121,7 @@ describe('askNotificationPermission no Android 13+', () => {
   });
 
   it('erro do sistema não rejeita: a navegação segue', async () => {
-    request.mockRejectedValueOnce(new Error('Error showing rationale'));
+    request.mockRejectedValueOnce(new Error('Tried to use permissions API while not attached to an Activity.'));
     await expect(askNotificationPermission()).resolves.toBeUndefined();
     check.mockRejectedValueOnce(new Error('PermissionsAndroid is not installed correctly.'));
     await expect(askNotificationPermission()).resolves.toBeUndefined();
