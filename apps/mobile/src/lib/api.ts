@@ -462,6 +462,8 @@ export const api = {
     await hydrated();
     // Com um registro em curso, o token atual viraria um usuário no servidor depois do pareamento, sem aparelho que o use.
     await registering.get(baseUrl)?.token.catch(() => {});
+    // Saída ou dados apagados durante a chamada: a conclusão atrasada não desfaz a troca de identidade.
+    const localId = useSettings.getState().userId;
     const key = `${baseUrl} ${code}`;
     if (pairingAttempt?.key !== key) pairingAttempt = { key, token: newToken() };
     const { token } = pairingAttempt;
@@ -469,6 +471,9 @@ export const api = {
     const r = await send<{ userId?: unknown }>(baseUrl, 'POST', '/auth/pair', { code, token, ...(current ? { currentToken: current } : {}) }, 15000, null);
     if (typeof r.userId !== 'string') throw unreadableResponse();
     pairingAttempt = null;
+    if (useSettings.getState().userId !== localId) {
+      throw new ApiError(0, 'A conta deste aparelho mudou durante o pareamento. Gere outro código e tente de novo.');
+    }
     useSettings.getState().resetIdentity(baseUrl);
     useSettings.getState().setCredential(baseUrl, { token, userId: r.userId });
     // Sem salvar, o app reabriria com o token antigo, já recusado, e viraria um usuário novo.

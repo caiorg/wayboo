@@ -35,6 +35,8 @@ export default function ConnectDeviceScreen() {
     setJoined(false);
     try {
       const { devices } = await api.devices();
+      // Uma geração já substituída não pede código: o novo apagaria o que está na tela.
+      if (g !== gen.current) return;
       const code = await api.pairingCode();
       if (g !== gen.current) return;
       known.current = new Set(devices.map((d) => d.id));

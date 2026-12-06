@@ -125,7 +125,7 @@ function fakeServer() {
       revoked.add(token);
       return json(route, 204, null);
     }
-    if (path === '/devices/pairing-code') {
+    if (route === 'POST /devices/pairing-code') {
       const code = issueCode(userId);
       return json(route, 200, { code, expiresAt: new Date(codes.get(code)!.expiresAt).toISOString() });
     }
@@ -497,6 +497,21 @@ describe('pareamento', () => {
     const err = await api.pair(server.issueCode(other)).catch((e: unknown) => e);
     expect(pairingErrorMessage(err)).toBe('Muitas tentativas. Tente de novo em 2 minutos.');
     unchanged();
+  });
+
+  it('pareamento que termina depois de sair ou apagar os dados não instala a credencial', async () => {
+    const { api, server, useSettings, url, other } = await setup();
+    const held = server.hold('POST /auth/pair');
+    const pairing = api.pair(server.issueCode(other));
+    await held.arrived;
+    // Saída concluída enquanto a resposta do pareamento não chegou.
+    useSettings.getState().resetIdentity(url);
+    const afterLogout = useSettings.getState().userId;
+    held.release();
+
+    await expect(pairing).rejects.toThrow(/mudou durante o pareamento/);
+    expect(useSettings.getState().userId).toBe(afterLogout);
+    expect(useSettings.getState().credentials[url]).toBeUndefined();
   });
 
   it('escrita do usuário antigo em curso não segue com a identidade nova', async () => {
