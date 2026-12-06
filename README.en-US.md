@@ -143,6 +143,7 @@ Map data and search come from OpenStreetMap, with styles from OpenFreeMap, route
 - A pull request has to pass CI: `bun run typecheck`, `bun run test`, `bun test ./.github/scripts` and the web build (`bunx expo export --platform web` in `apps/mobile`).
 - CodeRabbit reviews every pull request, in Portuguese. In `apps/api` it checks whether location data is collected, logged or kept beyond what's needed. In `packages/core/src/learning` it checks the statistics of the ETA model.
 - UI text and documentation are in Portuguese.
+- Screenshots and other PR images go to the orphan branch `assets/pr-screenshots`, never to `main`. In the pull request, link each image by its raw URL on that branch, for example `https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/<folder>/<file>.png`.
 - For pull requests opened from a branch in this repository, each item in the `## Pendências` section of the description becomes an issue on merge. The format is defined in [`.github/scripts/pendencias.ts`](.github/scripts/pendencias.ts).
 
 ## License

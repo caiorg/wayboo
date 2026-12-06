@@ -143,6 +143,7 @@ Mapa e busca vêm do OpenStreetMap: estilos do OpenFreeMap, rotas do Valhalla e 
 - O PR precisa passar no CI: `bun run typecheck`, `bun run test`, `bun test ./.github/scripts` e o build web (`bunx expo export --platform web` em `apps/mobile`).
 - O CodeRabbit revisa todo PR em português. Em `apps/api`, ele confere se algum dado de localização é coletado, logado ou guardado além do necessário. Em `packages/core/src/learning`, confere a estatística do modelo de ETA.
 - Os textos da interface e a documentação são em português.
+- Screenshots e outras imagens de PR vão para a branch órfã `assets/pr-screenshots`, nunca para a `main`. No PR, linke cada imagem pela URL raw dessa branch, por exemplo `https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/<pasta>/<arquivo>.png`.
 - Em PRs abertos a partir de uma branch deste repositório, cada item da seção `## Pendências` do corpo vira uma issue no merge. O formato está em [`.github/scripts/pendencias.ts`](.github/scripts/pendencias.ts).
 
 ## Licença
