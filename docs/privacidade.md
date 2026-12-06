@@ -96,7 +96,7 @@ O país do copiloto não manda dado novo, porque a busca do mesmo pedido já man
 | --- | --- | --- | --- |
 | Origem | 3 casas decimais (cerca de 110 m) | Cada plano, inclusive os do copiloto e das sugestões | 10 minutos por célula geohash de precisão 5 (cerca de 4,9 km). Falha também fica 10 minutos, e o ETA segue sem o fator clima |
 
-O Open-Meteo recebe a primeira origem que cair na célula. As outras origens da mesma célula, nos 10 minutos seguintes, usam o cache.
+Depois que a primeira resposta da célula entra no cache, as outras origens da mesma célula, nos 10 minutos seguintes, não vão ao Open-Meteo. Antes disso, cada pedido consulta o serviço. A API não junta chamadas em andamento, então pedidos simultâneos na mesma célula com o cache vazio mandam cada um a própria origem.
 
 ### Mapa
 
@@ -104,17 +104,17 @@ O app baixa os tiles direto do OpenFreeMap (`tiles.openfreemap.org`) quando o se
 
 ### Provedor de IA
 
-Só com um provedor configurado no servidor ou com a chave do próprio usuário (ver [Chave de IA do usuário](#chave-de-ia-do-usuário-byok)). O copiloto manda o texto do pedido. O resumo do plano manda o nome do destino, as ruas principais, os tempos, o clima e o fator "Trânsito agora". A narrativa de `GET /insights` manda os nomes dos lugares, as rotinas e as contagens. Nenhum dos três manda coordenadas.
+Só com um provedor configurado no servidor ou com a chave do próprio usuário (ver [Chave de IA do usuário](#chave-de-ia-do-usuário-byok)). O copiloto manda o texto do pedido inteiro, como o usuário escreveu. Se o texto tiver um endereço ou uma coordenada, o provedor recebe. O resumo do plano manda o nome do destino, as ruas principais, os tempos, o clima e o fator "Trânsito agora". A narrativa de `GET /insights` manda os nomes dos lugares, as rotinas e as contagens. A API não acrescenta coordenadas a nenhum dos três.
 
 ### Por que não há opt-in
 
 Em 2026-12-06 (#110), ficou decidido que os envios ao Photon e ao Open-Meteo continuam sem consentimento separado no app, e o envio ao Valhalla também. Três motivos:
 
 - O dado é grosso. Photon e Open-Meteo recebem a posição com 2 ou 3 casas decimais ou o centro de uma célula de 1 a 5 km. A exceção é o toque longo, que manda o ponto escolhido como destino, não a posição do usuário.
-- Nenhuma chamada leva identificador. O serviço vê o IP do servidor, não o do usuário, e não consegue ligar duas consultas à mesma pessoa. Os caches por célula ainda juntam consultas de usuários diferentes.
+- Nenhuma chamada leva token, `user_id`, id do aparelho ou IP do usuário. O serviço vê o IP do servidor. Isso não impede toda correlação: pedidos repetidos com os mesmos pontos, como os exatos do Valhalla ou o mesmo texto buscado da mesma célula, podem ser ligados entre si, ainda que não a uma conta. Os caches por célula juntam parte das consultas de usuários diferentes.
 - O envio é necessário para a função. Sem o Valhalla não há rota, sem o Photon não há busca nem destino do copiloto, e sem o reverse o servidor não sabe o país nem o estado da origem. Um opt-in desligado deixaria o app sem rota e sem busca, ou exigiria um servidor próprio.
 
-O Valhalla recebe origem e destino exatos e não se encaixa no primeiro motivo. Para ele valem os outros dois. O roteador precisa dos pontos exatos, e a chamada também não leva identificador.
+O Valhalla recebe origem e destino exatos e não se encaixa no primeiro motivo. Para ele valem os outros dois. O roteador precisa dos pontos exatos, e a chamada também não leva os identificadores acima, embora a mesma origem e o mesmo destino repetidos permitam ligar viagens entre si.
 
 Quem não quer nenhum desses envios tem as saídas da seção seguinte.
 
