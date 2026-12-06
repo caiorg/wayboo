@@ -60,9 +60,44 @@ function fakeServer() {
   /** Enquanto definido, `POST /auth/device` responde 429 com este `Retry-After`. */
   let limited: string | null = null;
   const limit = (retryAfter: string | null) => void (limited = retryAfter);
+  /** Códigos de pareamento: usuário, validade e o token que usou. */
+  const codes = new Map<string, { userId: string; expiresAt: number; usedBy: string | null }>();
+  const issueCode = (userId: string) => {
+    const code = `WAYB-${2000 + codes.size}`;
+    codes.set(code, { userId, expiresAt: Date.now() + 300_000, usedBy: null });
+    return code;
+  };
+  /** Corpos recebidos em `POST /auth/pair`. */
+  const pairBodies: { code: string; token: string; currentToken?: string }[] = [];
+  /** Enquanto definido, `POST /auth/pair` responde 429 com este `Retry-After`. */
+  let pairLimited: string | null = null;
+  const pairLimit = (retryAfter: string | null) => void (pairLimited = retryAfter);
+  const devicesOf = (userId: string) => [...devices].filter(([t, u]) => u === userId && !revoked.has(t)).map(([t]) => t);
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     const route = `${init.method} ${path}`;
+    if (path === '/auth/pair') {
+      if (pairLimited !== null) {
+        return new Response(JSON.stringify({ error: 'Muitas tentativas de pareamento.' }), { status: 429, headers: { 'retry-after': pairLimited } });
+      }
+      const body = JSON.parse(String(init.body)) as (typeof pairBodies)[number];
+      pairBodies.push(body);
+      const c = codes.get(body.code);
+      if (!c || c.expiresAt <= Date.now() || (c.usedBy !== null && c.usedBy !== body.token)) {
+        return json(route, 403, { error: 'Código de pareamento inválido, vencido ou já usado' });
+      }
+      if (c.usedBy === null) {
+        const old = body.currentToken && !revoked.has(body.currentToken) ? devices.get(body.currentToken) : undefined;
+        if (old === c.userId) return json(route, 409, { error: 'Este aparelho já está conectado a essa conta' });
+        if (old !== undefined) {
+          if (devicesOf(old).length > 1) revoked.add(body.currentToken!);
+          else for (const [t, u] of devices) if (u === old) devices.delete(t);
+        }
+        devices.set(body.token, c.userId);
+        c.usedBy = body.token;
+      }
+      return json(route, 200, { userId: c.userId });
+    }
     if (path === '/auth/device') {
       if (limited !== null) {
         return new Response(JSON.stringify({ error: 'Muitos registros deste endereço; tente mais tarde' }), {
@@ -90,15 +125,19 @@ function fakeServer() {
       revoked.add(token);
       return json(route, 204, null);
     }
+    if (path === '/devices/pairing-code') {
+      const code = issueCode(userId);
+      return json(route, 200, { code, expiresAt: new Date(codes.get(code)!.expiresAt).toISOString() });
+    }
     if (path === '/me' && init.method === 'DELETE') {
       for (const [t, u] of devices) if (u === userId) devices.delete(t);
       return json(route, 200, { deleted: { trips: 3 } });
     }
     return json(route, 200, { shareCrowd: false });
   });
-  /** Segundo aparelho do mesmo usuário (a API ainda não tem rota para vincular). */
+  /** Outro aparelho do usuário, criado direto no servidor falso. */
   const addDevice = (userId: string) => devices.set(crypto.randomUUID(), userId);
-  return { fetch, registered, calls, hold, limit, revoked, addDevice };
+  return { fetch, registered, calls, hold, limit, revoked, addDevice, codes, issueCode, pairBodies, pairLimit, devicesOf };
 }
 
 beforeEach(() => {
@@ -356,6 +395,133 @@ describe('aparelhos', () => {
     expect((err as InstanceType<typeof ApiError>).status).toBe(409);
     expect(useSettings.getState().credentials[url]).toEqual(before);
     expect(useSettings.getState().userId).toBe(localId);
+  });
+});
+
+describe('pareamento', () => {
+  async function setup(fetchImpl?: (server: ReturnType<typeof fakeServer>) => unknown) {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', fetchImpl ? fetchImpl(server) : server.fetch);
+    const { api, ApiError, UnreadableResponseError } = await import('../src/lib/api');
+    const { pairingErrorMessage } = await import('../src/lib/pairing');
+    const { normalizeApiUrl, useSettings } = await import('../src/lib/store');
+    const url = normalizeApiUrl(useSettings.getState().apiUrl);
+    await api.privacy();
+    const before = useSettings.getState().credentials[url]!;
+    const localId = useSettings.getState().userId;
+    // O outro aparelho, já conectado, que gerou o código.
+    const other = crypto.randomUUID();
+    server.addDevice(other);
+    const unchanged = () => {
+      expect(useSettings.getState().credentials[url]).toEqual(before);
+      expect(useSettings.getState().userId).toBe(localId);
+    };
+    return { server, api, ApiError, UnreadableResponseError, pairingErrorMessage, useSettings, url, before, localId, other, unchanged };
+  }
+
+  it('gera o código no aparelho conectado', async () => {
+    const { api, server, before } = await setup();
+    const r = await api.pairingCode();
+    expect(server.codes.get(r.code)).toMatchObject({ userId: before.userId, usedBy: null });
+    expect(Date.parse(r.expiresAt)).toBeGreaterThan(Date.now());
+  });
+
+  it('entra no usuário do código, troca a identidade local e o servidor apaga o usuário antigo', async () => {
+    const { api, server, useSettings, url, before, localId, other } = await setup();
+    const code = server.issueCode(other);
+
+    await expect(api.pair(code)).resolves.toEqual({ userId: other });
+    const after = useSettings.getState().credentials[url]!;
+    expect(after.userId).toBe(other);
+    expect(after.token).not.toBe(before.token);
+    expect(useSettings.getState().userId).not.toBe(localId);
+    expect(server.pairBodies).toEqual([{ code, token: after.token, currentToken: before.token }]);
+    expect(server.devicesOf(before.userId!)).toEqual([]);
+    expect(server.devicesOf(other)).toHaveLength(2);
+    // Gravado no aparelho: o token novo foi para o secure store.
+    expect([...h.secure.values()]).toContain(after.token);
+
+    await api.privacy();
+    expect(server.calls.at(-1)).toEqual({ route: 'GET /privacy', token: after.token });
+    expect(server.registered).toEqual([before.userId]);
+  });
+
+  it('código vencido: mensagem clara e nada muda no aparelho', async () => {
+    const { api, ApiError, server, pairingErrorMessage, other, unchanged } = await setup();
+    const code = server.issueCode(other);
+    server.codes.get(code)!.expiresAt = Date.now() - 1;
+
+    const err = await api.pair(code).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as InstanceType<typeof ApiError>).status).toBe(403);
+    expect(pairingErrorMessage(err)).toBe('Código inválido, vencido ou já usado. Gere outro no aparelho conectado.');
+    unchanged();
+  });
+
+  it('código já usado por outro aparelho: recusado, e nada muda', async () => {
+    const { api, server, other, unchanged } = await setup();
+    const code = server.issueCode(other);
+    server.codes.get(code)!.usedBy = 'token-de-outro-aparelho';
+
+    await expect(api.pair(code)).rejects.toMatchObject({ status: 403 });
+    unchanged();
+    expect(server.devicesOf(other)).toHaveLength(1);
+  });
+
+  it('resposta perdida: repetir o mesmo código reusa o token e conclui', async () => {
+    let lose = true;
+    const { api, UnreadableResponseError, server, useSettings, url, other, unchanged } = await setup((server) =>
+      vi.fn(async (u: string, init: RequestInit) => {
+        const res = await server.fetch(u, init);
+        if (lose && new URL(u).pathname === '/auth/pair') {
+          lose = false;
+          return new Response('<html></html>', { status: 200 });
+        }
+        return res;
+      }),
+    );
+    const code = server.issueCode(other);
+
+    await expect(api.pair(code)).rejects.toBeInstanceOf(UnreadableResponseError);
+    unchanged();
+    await expect(api.pair(code)).resolves.toEqual({ userId: other });
+    expect(server.pairBodies[1]!.token).toBe(server.pairBodies[0]!.token);
+    expect(useSettings.getState().credentials[url]!.token).toBe(server.pairBodies[0]!.token);
+    expect(server.devicesOf(other)).toHaveLength(2);
+  });
+
+  it('muitas tentativas (429): mostra a espera, e nada muda', async () => {
+    const { api, server, pairingErrorMessage, other, unchanged } = await setup();
+    server.pairLimit('120');
+
+    const err = await api.pair(server.issueCode(other)).catch((e: unknown) => e);
+    expect(pairingErrorMessage(err)).toBe('Muitas tentativas. Tente de novo em 2 minutos.');
+    unchanged();
+  });
+
+  it('escrita do usuário antigo em curso não segue com a identidade nova', async () => {
+    let reached!: () => void;
+    const arrived = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { api, server, useSettings, url, other } = await setup((server) =>
+      vi.fn(async (u: string, init: RequestInit) => {
+        // O PUT sai antes do pareamento, mas chega ao servidor depois dele.
+        if (`${init.method} ${new URL(u).pathname}` === 'PUT /privacy') {
+          reached();
+          await gate;
+        }
+        return server.fetch(u, init);
+      }),
+    );
+
+    const write = api.setPrivacy({ shareCrowd: true });
+    await arrived;
+    await api.pair(server.issueCode(other));
+    release();
+    await expect(write).rejects.toThrow(/durante a chamada/);
+    const fresh = useSettings.getState().credentials[url]!.token;
+    expect(server.calls.filter((c) => c.route === 'PUT /privacy' && c.token === fresh)).toEqual([]);
   });
 });
 

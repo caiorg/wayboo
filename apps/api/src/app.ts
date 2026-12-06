@@ -24,6 +24,7 @@ import { config } from './config';
 import {
   alertById,
   alertsInBox,
+  createPairingCode,
   db,
   deleteUserData,
   deviceOfToken,
@@ -33,6 +34,7 @@ import {
   getPrefs,
   getShareCrowd,
   listDevices,
+  redeemPairingCode,
   registerDevice,
   revokeDevice,
   setShareCrowd,
@@ -64,6 +66,26 @@ function revokeOrThrow(userId: string, deviceId: string): void {
   if (result === 'not_found') throw new HttpError(404, 'Aparelho não encontrado');
   if (result === 'last') throw new HttpError(409, 'Este é o único aparelho conectado. Para sair dele, apague seus dados.');
 }
+
+/** Limites do pareamento de aparelhos. Em memória, por processo, como os outros limites da API. */
+export const PAIRING_RATE = {
+  /** Códigos gerados por usuário. Cada um troca o anterior; isso só corta abuso. */
+  createPerUser: 10,
+  /**
+   * Tentativas de usar um código, por IP e no total, contadas antes de conferir. Com ~40 bits por código e 5 minutos de
+   * validade, o total limita também a varredura vinda de muitos IPs; o custo é bloquear o pareamento de todos até a
+   * janela virar.
+   */
+  redeemPerIp: 10,
+  redeemTotal: 300,
+  windowMs: 15 * 60_000,
+};
+
+/** Só o formato. O código nunca volta na resposta, nem nos `issues` de erro, nem no log. */
+const PairBody = z.object({ code: z.string().max(32), token: z.string().regex(TOKEN), currentToken: z.string().regex(TOKEN).optional() });
+
+const tooManyPairing = (waitS: number) =>
+  new HttpError(429, `Muitas tentativas de pareamento. Tente de novo em ${waitS} s.`, { 'retry-after': String(waitS) });
 
 const tzOf = (req: FastifyRequest) => z.string().min(1).max(64).catch('America/Sao_Paulo').parse(req.headers['x-time-zone']);
 const log = (req: FastifyRequest) => (msg: string) => req.log.warn(msg);
@@ -192,6 +214,33 @@ export async function buildApp(opts: { logger?: boolean; logStream?: Writable } 
     const device = registerDevice(b.token, b.legacyUserId);
     if (!device) throw new HttpError(401, 'Token revogado');
     return device;
+  });
+
+  const pairCreate = fixedWindowLimiter(PAIRING_RATE.createPerUser, PAIRING_RATE.windowMs);
+  const pairIp = fixedWindowLimiter(PAIRING_RATE.redeemPerIp, PAIRING_RATE.windowMs);
+  const pairAll = fixedWindowLimiter(PAIRING_RATE.redeemTotal, PAIRING_RATE.windowMs);
+
+  // Código para um aparelho novo entrar neste usuário (docs/privacidade.md).
+  app.post('/devices/pairing-code', async (req) => {
+    const userId = userOf(req);
+    const wait = pairCreate(userId);
+    if (wait) throw tooManyPairing(wait);
+    return createPairingCode(userId);
+  });
+
+  // Sem `Authorization`: quem chama é o aparelho novo, e `token` é o dele. `currentToken`, se houver, é o que ele usava.
+  app.post('/auth/pair', async (req) => {
+    const wait = pairIp(ipKey(clientIp(req))) ?? pairAll('*');
+    if (wait) throw tooManyPairing(wait);
+    const body = PairBody.safeParse(req.body ?? {});
+    if (!body.success) throw new HttpError(400, 'Requisição inválida');
+    const { code, token, currentToken } = body.data;
+    const r = redeemPairingCode(code, token, currentToken);
+    if (r === 'invalid') throw new HttpError(403, 'Código de pareamento inválido, vencido ou já usado');
+    if (r === 'same_user') throw new HttpError(409, 'Este aparelho já está conectado a essa conta');
+    if (r === 'token_taken') throw new HttpError(409, 'Este token já está registrado. Tente de novo.');
+    req.log.info('Aparelho conectado por código de pareamento');
+    return r;
   });
 
   // Sair: revoga o token de quem chama.

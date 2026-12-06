@@ -13,6 +13,23 @@ Cada linha de `devices` tem também um id público, a data do registro, o últim
 - O servidor recusa revogar o último aparelho ativo (409). Sem login, ninguém mais conseguiria exportar nem apagar os dados. Para sair dele, use `DELETE /me`.
 - A linha revogada fica até `DELETE /me`, para o token e o `user_id` não serem reaproveitados num registro novo.
 
+### Segundo aparelho
+
+Um aparelho novo entra no mesmo usuário por um código de pareamento, sem e-mail. No app, ficam em Ajustes > Aparelhos conectados: "Conectar outro aparelho" gera o código e o QR, e "Entrar com código" recebe o código no aparelho novo.
+
+- `POST /devices/pairing-code`, autenticado, gera um código de 8 letras e números (cerca de 40 bits), válido por 5 minutos e por um uso. A tabela `pairing_codes` guarda só o hash SHA-256 do código, o `user_id`, a criação, o vencimento e o hash do token que o usou. Cada usuário tem no máximo um código: gerar outro apaga o anterior. O código vencido sai no próximo código gerado ou usado e na rodada de limpeza. `DELETE /me` apaga o código pendente.
+- `POST /auth/pair` recebe o código e o token que o aparelho novo gerou, e registra esse token no usuário do código. Repetir com o mesmo código e o mesmo token devolve o mesmo usuário enquanto o código vale, para uma resposta perdida não deixar o aparelho de fora. Outro token com o mesmo código recebe 403.
+- O código não aparece no log nem nas respostas de erro.
+- Contra força bruta, a API aceita 10 tentativas de usar código por IP e 300 no total a cada 15 minutos, e cada usuário gera até 10 códigos nesse prazo. Acima disso, responde 429.
+
+Os dados do aparelho novo não se misturam aos do usuário do código. O app manda também o token que o aparelho novo já usava:
+
+- Se esse token era o único aparelho ativo do usuário dele, o servidor apaga os dados desse usuário como em `DELETE /me`, na mesma transação do pareamento. Sem isso, eles ficariam no servidor sem nenhum token que os exporte ou apague.
+- Se o usuário antigo tem outros aparelhos ativos, o servidor só revoga esse token, e os dados continuam com os outros aparelhos.
+- Se o aparelho já está no usuário do código, a API responde 409 e não gasta o código.
+
+Depois do pareamento, os dois aparelhos aparecem em `GET /devices`, e um revoga o outro por `DELETE /devices/:id`.
+
 ## Dados por usuário
 
 | Tabela | O que tem | Para quê | Prazo |
@@ -31,6 +48,7 @@ Cada linha de `devices` tem também um id público, a data do registro, o últim
 | `alerts` | Alertas que o usuário criou (tipo, coordenada, horário) | Mostrar o alerta para a comunidade | Some do mapa ao expirar (30 min a 180 dias, conforme o tipo); a linha e os votos saem `GPS_RETENTION_HOURS` horas depois |
 | `alert_votes` | Voto do usuário em alertas de outros | Impedir voto repetido | Até o usuário apagar |
 | `developers` | Só para contas com o papel de desenvolvedor: data, quem deu o papel, a semente do TOTP e o último passo usado | Liberar a área de desenvolvedor e conferir o código do autenticador | Até o papel ser tirado ou o usuário apagar. Quando quem deu o papel apaga a conta, o id dele vira `'*'` em `granted_by` |
+| `pairing_codes` | Código de pareamento pendente: hash do código, criação, vencimento e hash do token que o usou | Deixar um aparelho novo entrar no usuário | 5 minutos. Sai no próximo código gerado ou usado e na rodada de limpeza. Gerar outro código apaga o anterior |
 | `admin_log` | Mudanças feitas na área de desenvolvedor: conta que mudou, data, ajuste ou conta alterada, valor antigo e novo | Registro de mudanças | Sem prazo. Ao apagar os dados, o id do usuário vira `'*'` nas linhas dele, e a mudança continua no registro |
 
 ## Localização com a tela bloqueada

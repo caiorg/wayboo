@@ -46,6 +46,8 @@ export default function RootLayout() {
         <Stack.Screen name="insights" options={{ title: 'Aprendizado' }} />
         <Stack.Screen name="settings" options={{ title: 'Ajustes' }} />
         <Stack.Screen name="developer" options={{ title: 'Desenvolvedor' }} />
+        <Stack.Screen name="connect-device" options={{ title: 'Conectar aparelho' }} />
+        <Stack.Screen name="pair" options={{ title: 'Entrar com código' }} />
       </Stack>
     </SafeAreaProvider>
   );

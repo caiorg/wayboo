@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   clampLiveWindow,
@@ -76,6 +76,10 @@ CREATE TABLE IF NOT EXISTS anomalies (
 CREATE TABLE IF NOT EXISTS devices (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
 CREATE TABLE IF NOT EXISTS deleted_users (user_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS pairing_codes (
+  code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_token_hash TEXT
+);
+CREATE INDEX IF NOT EXISTS pairing_codes_user ON pairing_codes(user_id);
 CREATE TABLE IF NOT EXISTS developers (
   user_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, granted_by TEXT,
   totp_secret TEXT, totp_confirmed_at INTEGER, totp_last_step INTEGER NOT NULL DEFAULT 0
@@ -349,6 +353,82 @@ export function revokeDevice(userId: string, deviceId: string, now = Date.now())
   });
 }
 
+// ---------- pareamento ----------
+
+/** Validade do código de pareamento. */
+export const PAIRING_TTL_MS = 5 * 60_000;
+// Mesmo alfabeto do código de ativação: sem 0/O e 1/I/L, que se confundem ao digitar.
+const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const PAIRING_LEN = 8;
+
+/** Maiúsculas, sem espaços nem hífens: o app aceita o código como foi digitado. */
+const normalizePairingCode = (s: string) => s.toUpperCase().replace(/[\s-]/g, '');
+
+/**
+ * Código de uso único para um aparelho novo entrar no usuário `userId`: 8 símbolos de 31 (cerca de 40 bits), em dois
+ * grupos de 4, válido por `PAIRING_TTL_MS`. O banco guarda só o hash. Cada usuário tem no máximo um código: gerar outro
+ * apaga o anterior, usado ou não. Os vencidos de todos saem no mesmo passo.
+ */
+export function createPairingCode(userId: string, now = Date.now()): { code: string; expiresAt: string } {
+  let raw = '';
+  for (let i = 0; i < PAIRING_LEN; i++) raw += PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)];
+  transaction(() => {
+    db.prepare('DELETE FROM pairing_codes WHERE user_id = ? OR expires_at <= ?').run(userId, now);
+    db.prepare('INSERT INTO pairing_codes (code_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(
+      hashToken(raw),
+      userId,
+      now,
+      now + PAIRING_TTL_MS,
+    );
+  });
+  return { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: iso(now + PAIRING_TTL_MS)! };
+}
+
+/** `invalid`: código errado, vencido ou já usado por outro token. `same_user`: o aparelho já está no usuário do código. */
+export type PairResult = { userId: string } | 'invalid' | 'same_user' | 'token_taken';
+
+/**
+ * Registra `token`, gerado pelo aparelho novo, no usuário do código, e marca o código como usado.
+ * Repetir com o mesmo código e o mesmo token devolve o mesmo resultado enquanto o código não vence: uma resposta perdida
+ * não deixa o aparelho de fora. Outro token com o mesmo código recebe `invalid`.
+ *
+ * `currentToken` é o token que o aparelho novo já usava. Os dados dele não se misturam aos do usuário do código: se era o
+ * único aparelho ativo do usuário antigo, os dados desse usuário são apagados como em `DELETE /me` (sem isso, ficariam no
+ * servidor sem nenhum token que os exporte ou apague); se o usuário antigo tem outros aparelhos ativos, só este token é
+ * revogado. Tudo numa transação: código, usuário antigo e aparelho novo mudam juntos ou nada muda.
+ */
+export function redeemPairingCode(code: string, token: string, currentToken?: string, now = Date.now()): PairResult {
+  const codeHash = hashToken(normalizePairingCode(code));
+  const tokenHash = hashToken(token);
+  return transaction(() => {
+    db.prepare('DELETE FROM pairing_codes WHERE expires_at <= ?').run(now);
+    const row = db.prepare('SELECT user_id, used_token_hash FROM pairing_codes WHERE code_hash = ?').get(codeHash) as Row | undefined;
+    if (!row) return 'invalid';
+    const userId = String(row.user_id);
+    if (row.used_token_hash !== null) {
+      if (row.used_token_hash !== tokenHash) return 'invalid';
+      const active = db.prepare('SELECT 1 FROM devices WHERE token_hash = ? AND user_id = ? AND revoked_at IS NULL').get(tokenHash, userId);
+      return active ? { userId } : 'invalid';
+    }
+    const current =
+      currentToken === undefined
+        ? undefined
+        : (db.prepare('SELECT id, user_id FROM devices WHERE token_hash = ? AND revoked_at IS NULL').get(hashToken(currentToken)) as Row | undefined);
+    if (current?.user_id === userId) return 'same_user';
+    if (db.prepare('SELECT 1 FROM devices WHERE token_hash = ?').get(tokenHash)) return 'token_taken';
+    if (current) {
+      const oldUser = String(current.user_id);
+      const oldDevice = String(current.id);
+      const others = db.prepare('SELECT 1 FROM devices WHERE user_id = ? AND revoked_at IS NULL AND id != ?').get(oldUser, oldDevice);
+      if (others) db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(now, oldDevice);
+      else wipeUser(oldUser);
+    }
+    db.prepare('INSERT INTO devices (id, token_hash, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)').run(randomUUID(), tokenHash, userId, now, now);
+    db.prepare('UPDATE pairing_codes SET used_token_hash = ? WHERE code_hash = ?').run(tokenHash, codeHash);
+    return { userId };
+  });
+}
+
 // ---------- privacidade ----------
 
 /** Opt-in para somar os tempos de trecho ao usuário agregado. Sem linha, vale "não". */
@@ -483,6 +563,7 @@ const ABANDONED_TRIP_MS = 86_400_000;
  * Viagem ativa só perde o rastro depois de abandonada, para o prazo curto não cortar uma viagem em curso.
  * Alertas expirados há mais de `retentionMs` saem com os votos: guardam coordenada, horário e autor.
  * Rotas guardadas das rotinas saem ao passar de `SUGGESTION_ROUTE_MAX_AGE_MIN`, mesmo sem consulta a `/suggestions`.
+ * Códigos de pareamento vencidos também saem aqui, além de sair a cada código gerado ou usado.
  */
 export function purgeExpiredTraces(
   retentionMs: number,
@@ -504,6 +585,7 @@ export function purgeExpiredTraces(
     const alerts = db.prepare('DELETE FROM alerts WHERE expires_at < ?').run(cutoff);
     const routineRoutes = purgeExpiredRoutineRoutes(now);
     const liveObservations = purgeLive(now, liveWindowMs);
+    db.prepare('DELETE FROM pairing_codes WHERE expires_at <= ?').run(now);
     return { samples: Number(samples.changes), plans: Number(plans.changes), alerts: Number(alerts.changes), routineRoutes, liveObservations };
   });
 }
@@ -532,6 +614,8 @@ const USER_TABLES: { table: string; where: string; columns?: string; anonymize?:
   { table: 'alerts', where: 'reporter = ?' },
   { table: 'alert_votes', where: 'user_id = ?' },
   { table: 'devices', where: 'user_id = ?', columns: 'id, created_at, last_seen_at, revoked_at' },
+  // Sem o hash do código nem o do token que o usou.
+  { table: 'pairing_codes', where: 'user_id = ?', columns: 'created_at, expires_at, used_token_hash IS NOT NULL AS used' },
   // Sem a semente do TOTP nem o último passo usado: segredos de autenticação não saem do servidor.
   { table: 'developers', where: 'user_id = ?', columns: 'user_id, created_at, granted_by, totp_confirmed_at' },
   // O registro de mudanças fica para a auditoria, sem o id de quem apagou.
@@ -565,18 +649,21 @@ export function exportUserData(userId: string): UserDataExport {
  * O id vai para `deleted_users` (só o id, sem data), e `registerDevice` não o adota de novo.
  */
 export function deleteUserData(userId: string): Record<string, number> {
-  return transaction(() => {
-    const deleted: Record<string, number> = {};
-    for (const t of USER_TABLES) {
-      const sql =
-        t.anonymize ?? (t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`);
-      deleted[t.table] = Number(db.prepare(sql).run(...userParams(sql, userId)).changes);
-    }
-    // Quem recebeu o papel deste usuário continua desenvolvedor, sem o id de quem deu.
-    db.prepare(`UPDATE developers SET granted_by = '${CROWD}' WHERE granted_by = ?`).run(userId);
-    db.prepare('INSERT OR IGNORE INTO deleted_users (user_id) VALUES (?)').run(userId);
-    return deleted;
-  });
+  return transaction(() => wipeUser(userId));
+}
+
+/** O corpo de `deleteUserData`, sem abrir transação: o pareamento apaga o usuário antigo dentro da dele. */
+function wipeUser(userId: string): Record<string, number> {
+  const deleted: Record<string, number> = {};
+  for (const t of USER_TABLES) {
+    const sql =
+      t.anonymize ?? (t.table === 'alerts' ? `UPDATE alerts SET reporter = '${CROWD}' WHERE ${t.where}` : `DELETE FROM ${t.table} WHERE ${t.where}`);
+    deleted[t.table] = Number(db.prepare(sql).run(...userParams(sql, userId)).changes);
+  }
+  // Quem recebeu o papel deste usuário continua desenvolvedor, sem o id de quem deu.
+  db.prepare(`UPDATE developers SET granted_by = '${CROWD}' WHERE granted_by = ?`).run(userId);
+  db.prepare('INSERT OR IGNORE INTO deleted_users (user_id) VALUES (?)').run(userId);
+  return deleted;
 }
 
 // ---------- alertas ----------

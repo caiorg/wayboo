@@ -299,6 +299,18 @@ export interface DeviceInfo {
   current: boolean;
 }
 
+/** Resposta de `POST /devices/pairing-code`: `XXXX-XXXX`, de uso único. */
+export interface PairingCode {
+  code: string;
+  expiresAt: string;
+}
+
+/**
+ * Pareamento em andamento. Repetir o mesmo código no mesmo servidor reusa o token novo, e o servidor devolve o mesmo
+ * resultado: uma resposta perdida não gasta o código à toa. Só em memória: se o app fecha no meio, gera-se outro código.
+ */
+let pairingAttempt: { key: string; token: string } | null = null;
+
 export interface Health {
   ok: boolean;
   ai: { provider: string; model: string } | null;
@@ -433,6 +445,37 @@ export const api = {
     if (useSettings.getState().userId === localId) useSettings.getState().resetIdentity(baseUrl);
     // Se a gravação falhar, o app reabre com o token revogado, leva 401 e registra um token novo.
     await settingsSaved().catch(() => {});
+  },
+  /** Código para outro aparelho entrar neste usuário. Gerar outro invalida o anterior. */
+  pairingCode: async () => {
+    const r = await request<Partial<PairingCode>>('POST', '/devices/pairing-code', {});
+    if (typeof r.code !== 'string' || typeof r.expiresAt !== 'string') throw unreadableResponse();
+    return r as PairingCode;
+  },
+  /**
+   * Entra no usuário do aparelho que gerou `code`. Manda um token novo e o token atual. Se este era o único aparelho do
+   * usuário atual, o servidor apaga os dados dele; senão, só revoga o token (docs/privacidade.md). Depois, troca o id
+   * local e a credencial, como ao sair: chamadas em curso do usuário antigo falham em vez de seguir com o novo.
+   */
+  pair: async (code: string) => {
+    const baseUrl = currentUrl();
+    await hydrated();
+    // Com um registro em curso, o token atual viraria um usuário no servidor depois do pareamento, sem aparelho que o use.
+    await registering.get(baseUrl)?.token.catch(() => {});
+    const key = `${baseUrl} ${code}`;
+    if (pairingAttempt?.key !== key) pairingAttempt = { key, token: newToken() };
+    const { token } = pairingAttempt;
+    const current = useSettings.getState().credentials[baseUrl]?.token;
+    const r = await send<{ userId?: unknown }>(baseUrl, 'POST', '/auth/pair', { code, token, ...(current ? { currentToken: current } : {}) }, 15000, null);
+    if (typeof r.userId !== 'string') throw unreadableResponse();
+    pairingAttempt = null;
+    useSettings.getState().resetIdentity(baseUrl);
+    useSettings.getState().setCredential(baseUrl, { token, userId: r.userId });
+    // Sem salvar, o app reabriria com o token antigo, já recusado, e viraria um usuário novo.
+    await settingsSaved().catch(() => {
+      throw new LocalSaveError('Aparelho conectado, mas não foi possível salvar a conexão neste aparelho. Gere outro código e tente de novo.');
+    });
+    return { userId: r.userId };
   },
   updatePlace: (id: string, patch: { kind?: 'home' | 'work' | 'other'; name?: string | null }) =>
     request<unknown>('PATCH', `/places/${id}`, patch),

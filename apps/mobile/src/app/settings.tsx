@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { AboutCard } from '@/components/AboutCard';
 import { OfflineMapsCard } from '@/components/OfflineMapsCard';
@@ -136,10 +136,17 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     void loadPrivacy();
-    void loadDevices();
-    // Lê privacidade e aparelhos uma vez ao abrir; a troca de servidor recarrega no efeito abaixo.
+    // Lê a privacidade uma vez ao abrir; a troca de servidor recarrega no efeito abaixo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Aparelhos a cada volta para Ajustes: a tela de conectar ou a de entrar com código pode ter mudado a lista.
+  useFocusEffect(
+    useCallback(() => {
+      void loadDevices();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
 
   // Outro servidor, escolhido na área de desenvolvedor: as confirmações e listas eram do anterior.
   const apiUrl = normalizeApiUrl(s.apiUrl);
@@ -258,9 +265,12 @@ export default function SettingsScreen() {
           </View>
         ))}
         {devices?.length === 1 ? (
-          <T variant="caption">Este é o único aparelho conectado. Para sair dele, use "Apagar meus dados do servidor".</T>
+          <T variant="caption">Este é o único aparelho conectado. Para sair dele, conecte outro aparelho ou use "Apagar meus dados do servidor".</T>
         ) : null}
         {deviceMsg ? <T variant="caption">{deviceMsg}</T> : null}
+        <Button label="Conectar outro aparelho" kind="secondary" icon="qrcode" onPress={() => router.push('/connect-device')} />
+        <Button label="Entrar com código" kind="secondary" icon="cellphone-link" onPress={() => router.push('/pair')} />
+        <T variant="caption">Com o mesmo código, outro aparelho usa esta conta. Ou este aparelho entra na conta de outro.</T>
       </Card>
 
       <Card style={{ gap: 10 }}>
