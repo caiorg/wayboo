@@ -83,6 +83,8 @@ export function fixedWindowLimiter(max: number, windowMs: number) {
 export function spacingQueue(intervalMs: number) {
   interface Waiter {
     priority: number;
+    /** Instante (`Date.now()`) depois do qual a vez não vale mais, mesmo com o timer atrasado. */
+    deadline: number;
     resolve: (ok: boolean) => void;
     expire: ReturnType<typeof setTimeout>;
   }
@@ -99,14 +101,17 @@ export function spacingQueue(intervalMs: number) {
 
   function drain() {
     timer = null;
+    const now = Date.now();
+    // Timer atrasado: quem passou do prazo sai sem gastar a vez.
+    while (queue[0] && queue[0].deadline < now) leave(queue[0], false);
     const next = queue[0];
     if (!next) return;
-    const wait = lastAt + intervalMs - Date.now();
+    const wait = lastAt + intervalMs - now;
     if (wait > 0) {
       timer = setTimeout(drain, wait);
       return;
     }
-    lastAt = Date.now();
+    lastAt = now;
     leave(next, true);
     if (queue.length) timer = setTimeout(drain, intervalMs);
   }
@@ -124,11 +129,12 @@ export function spacingQueue(intervalMs: number) {
       return new Promise((resolve) => {
         // A vez e o prazo podem cair no mesmo instante; aí vale a vez, porque a espera não passou do prazo.
         const expire = () => {
-          if (queue[0] !== w || lastAt + intervalMs > Date.now()) return leave(w, false);
+          const t = Date.now();
+          if (queue[0] !== w || lastAt + intervalMs > t || t > w.deadline) return leave(w, false);
           if (timer) clearTimeout(timer);
           drain();
         };
-        const w: Waiter = { priority, resolve, expire: setTimeout(expire, maxWaitMs) };
+        const w: Waiter = { priority, deadline: now + maxWaitMs, resolve, expire: setTimeout(expire, maxWaitMs) };
         const at = queue.findIndex((q) => q.priority > priority);
         queue.splice(at < 0 ? queue.length : at, 0, w);
         timer ??= setTimeout(drain, Math.max(0, lastAt + intervalMs - now));

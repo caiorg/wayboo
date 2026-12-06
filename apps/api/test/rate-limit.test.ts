@@ -185,6 +185,20 @@ describe('spacingQueue', () => {
     expect(at).toEqual([0, 1000, 2000, false]);
   });
 
+  it('com o timer atrasado, quem passou do prazo não recebe a vez', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const start = Date.now();
+    const at = track(q, [[0, 5000], [0, 1000]]);
+    await vi.advanceTimersByTimeAsync(0);
+    // O relógio anda 1100 ms sem os timers rodarem, como num event loop ocupado.
+    vi.setSystemTime(start + 1100);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(at).toEqual([0, false]);
+    expect(q.waiting).toBe(0);
+    expect(await q.acquire(0, 0)).toBe(true);
+  });
+
   it('quem é empurrado para depois do prazo desiste no prazo e libera a vez', async () => {
     vi.useFakeTimers();
     const q = spacingQueue(1000);
