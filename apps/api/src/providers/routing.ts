@@ -16,7 +16,9 @@ import {
   type RouteOptions,
   type SpeedLimitSpan,
 } from '@wayboo/core';
+import { valhallaQueueWaitS } from '../admin/settings';
 import { config } from '../config';
+import { spacingQueue } from '../rate-limit';
 import { fetchJson, HttpError } from './http';
 
 /** Dados opcionais da rota que custam chamadas extras ao roteador. */
@@ -69,11 +71,21 @@ const TRACE_CHUNK_M = 150_000;
 const TRACE_CHUNK_POINTS = 10_000;
 
 /**
- * Teto de consultas ao `/trace_attributes` em voo, somando todos os pedidos. Acima dele o pedaço fica
- * sem limite em vez de esperar: o limite é opcional e não pode atrasar nem disputar o `/route`.
+ * Teto de consultas ao `/trace_attributes` em voo ou na fila do limitador, somando todos os pedidos. Acima dele o
+ * pedaço fica sem limite em vez de esperar: o limite é opcional e não pode atrasar nem disputar o `/route`.
  */
 export const MAX_TRACES_IN_FLIGHT = 8;
 let tracesInFlight = 0;
+
+/**
+ * Fila das chamadas ao Valhalla com `VALHALLA_MAX_RPS` ativo (padrão: 1 req/s no servidor público da FOSSGIS). O
+ * `/route` passa na frente dos `/trace_attributes`. Na fila, o `/route` espera até `valhallaQueueWaitS` e depois
+ * responde 503. O `/trace_attributes` espera até `TRACE_MAX_WAIT_MS` e depois o pedaço fica sem limite de velocidade.
+ */
+const queue = config.valhallaMaxRps > 0 ? spacingQueue(1000 / config.valhallaMaxRps) : null;
+const ROUTE_PRIORITY = 0;
+const TRACE_PRIORITY = 1;
+export const TRACE_MAX_WAIT_MS = 3000;
 
 /** Mesmos pontos, na mesma ordem, na precisão da polyline (1e-6). */
 const samePoints = (a: Coord[], b: Coord[]) =>
@@ -104,6 +116,7 @@ async function traceSpeedLimits(shape: Coord[]): Promise<SpeedLimitSpan[] | unde
   if (tracesInFlight >= MAX_TRACES_IN_FLIGHT) return undefined;
   tracesInFlight++;
   try {
+    if (queue && !(await queue.acquire(TRACE_PRIORITY, TRACE_MAX_WAIT_MS))) return undefined;
     const res = await fetchJson<ValhallaTraceAttributes>(`${config.valhallaUrl}/trace_attributes`, {
       method: 'POST',
       body: JSON.stringify({
@@ -213,6 +226,12 @@ export const valhalla: RoutingProvider = {
       // Faixas por manobra (Valhalla 3.6.0 ou mais novo).
       turn_lanes: true,
     };
+    if (queue) {
+      const waitS = valhallaQueueWaitS();
+      if (!(await queue.acquire(ROUTE_PRIORITY, waitS * 1000))) {
+        throw new HttpError(503, 'Muitos pedidos de rota ao mesmo tempo. Tente de novo em alguns segundos.', { 'retry-after': String(waitS) });
+      }
+    }
     try {
       const res = await fetchJson<ValhallaResponse>(`${config.valhallaUrl}/route`, {
         method: 'POST',

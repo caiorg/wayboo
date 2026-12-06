@@ -37,6 +37,15 @@ export const SETTINGS = {
     fallback: () => LIVE_WINDOW_MS / 60_000,
     env: null,
   },
+  valhallaQueueWaitS: {
+    label: 'Espera máxima na fila do Valhalla',
+    unit: 's',
+    // Só vale com `VALHALLA_MAX_RPS` ativo. O teto deixa folga para a rota responder antes de o app desistir (25 s).
+    min: 1,
+    max: 10,
+    fallback: () => 5,
+    env: null,
+  },
 } satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -60,6 +69,7 @@ export function settingValue(key: SettingKey): number {
 
 export const liveMinUsers = () => settingValue('liveTrafficMinUsers');
 export const liveWindowMs = () => settingValue('liveWindowMin') * 60_000;
+export const valhallaQueueWaitS = () => settingValue('valhallaQueueWaitS');
 
 export interface SettingView {
   key: SettingKey;
