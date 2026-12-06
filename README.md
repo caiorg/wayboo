@@ -7,7 +7,7 @@
 
 O Wayboo é um app de navegação para Android, iOS e web. Ele mede quanto tempo você leva em cada trecho de rua, separa por dia útil, sábado ou domingo e por faixa de 30 minutos, e usa essas medidas na previsão de chegada da próxima viagem.
 
-Para navegar, o app precisa mandar sua posição a um servidor. No Wayboo, esse servidor pode ser uma máquina sua, com um `docker compose up`. O servidor não guarda nome, e-mail nem telefone, apaga o rastro GPS 24 horas depois do fim da viagem e entrega ou apaga todos os seus dados com um toque em Ajustes.
+Para navegar, o app precisa mandar sua posição a um servidor. No Wayboo, esse servidor pode ser uma máquina sua, com um `docker compose up`. O servidor não guarda nome, e-mail nem telefone e entrega ou apaga todos os seus dados com um toque em Ajustes. No padrão, o rastro GPS sai do banco 24 horas depois do fim da viagem, e quem opera o servidor muda esse prazo em `GPS_RETENTION_HOURS`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="260" alt="Plano de rota com resumo do copiloto, trânsito ao vivo e duas rotas comparadas">
@@ -38,7 +38,7 @@ O build web do app está publicado em [wayboo.vercel.app](https://wayboo.vercel.
 
 ### Trânsito ao vivo, só com opt-in
 
-Com o aprendizado coletivo ligado, o app envia o GPS a cada 15 segundos de viagem, e a API guarda só a medida de cada trecho terminado. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
+Durante a viagem, o app envia o GPS a cada 15 segundos, e o rastro fica no servidor pelo prazo de retenção. Com o aprendizado coletivo ligado, a API também guarda a medida de cada trecho terminado, uma por pessoa, por até 15 minutos. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
 
 ### Alertas da comunidade
 
@@ -49,7 +49,7 @@ Há oito tipos de alerta: acidente, trânsito, perigo, buraco, polícia, radar, 
 - Pedidos em texto livre, como "ir pro trabalho passando num posto, sem pedágio, e chegar às 8:30", viram destino, paradas, restrições e horário.
 - Antes de iniciar, um resumo explica qual rota escolher e por quê. A tela de estatísticas gera um resumo dos seus deslocamentos.
 - O servidor pode usar Anthropic, OpenAI, OpenRouter ou um modelo local no Ollama, sem chave e sem serviço externo.
-- Cada pessoa pode usar a própria chave da Anthropic, da OpenAI ou do OpenRouter. A chave fica no Keychain ou no Keystore do aparelho, vai só nas chamadas de IA, e a API não a grava em banco nem em log.
+- Cada pessoa pode usar a própria chave da Anthropic, da OpenAI ou do OpenRouter. No Android e no iOS, a chave fica no Keychain ou no Keystore. Na web, fica no armazenamento local do navegador, e a área de desenvolvedor avisa disso. A chave vai só nas chamadas de IA, e a API não a grava em banco nem em log.
 - Sem nenhuma IA configurada, o copiloto interpreta o pedido e escolhe a rota por regras fixas.
 
 ### Dados sob seu controle
@@ -97,8 +97,11 @@ Outros comandos:
 bun run typecheck                    # TypeScript nos três pacotes
 bun run test                         # Vitest nos três pacotes
 bun run seed --user <id>             # 20 dias de trajetos casa-trabalho sintéticos para um usuário
-bun run simulate-live                # motoristas sintéticos para testar o trânsito ao vivo
+bun run simulate-live --api <url> --from <lat,lon> --to <lat,lon>
+                                     # motoristas sintéticos para testar o trânsito ao vivo
 ```
+
+As opções do `simulate-live` e a limpeza dos usuários que ele cria estão em [`docs/self-host.md`](docs/self-host.md#trânsito-ao-vivo-simulado).
 
 ### Self-host
 

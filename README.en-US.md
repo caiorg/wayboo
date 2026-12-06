@@ -7,7 +7,7 @@ English · [Português](README.md)
 
 Wayboo is a navigation app for Android, iOS and the web. It times every street segment you drive, splits those times by weekday, Saturday or Sunday and by 30-minute slot, and feeds them into the arrival estimate for your next trip.
 
-Turn-by-turn navigation means sending your location to a server. With Wayboo, that server can be a machine you own, started with `docker compose up`. It never stores your name, email or phone number, it deletes your raw GPS trace 24 hours after the trip ends, and one tap in Settings exports or erases everything it holds about you.
+Turn-by-turn navigation means sending your location to a server. With Wayboo, that server can be a machine you own, started with `docker compose up`. It never stores your name, email or phone number, and one tap in Settings exports or erases everything it holds about you. By default, your raw GPS trace leaves the database 24 hours after the trip ends, and the server operator can change that window with `GPS_RETENTION_HOURS`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="260" alt="Route plan with a copilot summary, live traffic and two routes compared">
@@ -38,7 +38,7 @@ A web build of the app is live at [wayboo.vercel.app](https://wayboo.vercel.app)
 
 ### Live traffic, opt-in only
 
-With crowd learning on, the app uploads GPS every 15 seconds while driving, and the API keeps only one measurement per finished segment. A segment affects anyone's estimate only after at least 3 distinct people drove it in the last 15 minutes, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person, for up to 15 minutes. A segment affects anyone's estimate only after at least 3 distinct people drove it in the last 15 minutes, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
 
 ### Community alerts
 
@@ -49,7 +49,7 @@ There are eight alert types: crash, traffic, hazard, pothole, police, speed came
 - Free-text requests such as "ir pro trabalho passando num posto, sem pedágio, e chegar às 8:30" (go to work via a gas station, no tolls, arrive by 8:30) become a destination, stops, restrictions and a target time.
 - Before you start, a summary explains which route to take and why. The stats screen can write a summary of your commutes.
 - The server can use Anthropic, OpenAI, OpenRouter or a local Ollama model that needs no key and no outside service.
-- Anyone can bring their own Anthropic, OpenAI or OpenRouter key. It stays in the device Keychain or Keystore, goes out only with AI requests, and the API never writes it to the database or the logs.
+- Anyone can bring their own Anthropic, OpenAI or OpenRouter key. On Android and iOS it stays in the Keychain or Keystore. On the web it sits in the browser's local storage, and the developer area warns about that. The key goes out only with AI requests, and the API never writes it to the database or the logs.
 - With no AI configured, the copilot parses the request and picks the route with fixed rules.
 
 ### Your data
@@ -97,8 +97,11 @@ Other commands:
 bun run typecheck                    # TypeScript across all three packages
 bun run test                         # Vitest across all three packages
 bun run seed --user <id>             # 20 days of synthetic home-to-work commutes for one user
-bun run simulate-live                # synthetic drivers to exercise live traffic
+bun run simulate-live --api <url> --from <lat,lon> --to <lat,lon>
+                                     # synthetic drivers to exercise live traffic
 ```
+
+All `simulate-live` options, and how to clean up the users it creates, are in [`docs/self-host.md`](docs/self-host.md#trânsito-ao-vivo-simulado).
 
 ### Self-hosting
 
