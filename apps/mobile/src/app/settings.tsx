@@ -73,7 +73,6 @@ export default function SettingsScreen() {
       if (d.current) {
         await api.logout();
         setDeviceMsg('Você saiu. Este aparelho recebeu um identificador novo.');
-        void loadPrivacy();
       } else {
         await api.revokeDevice(d.id);
         setDeviceMsg('Aparelho desconectado. O token dele deixou de valer.');
@@ -126,8 +125,6 @@ export default function SettingsScreen() {
     try {
       await api.deleteMyData();
       setDeleteMsg('Dados apagados no servidor. Este aparelho recebeu um identificador novo.');
-      void loadPrivacy();
-      void loadDevices();
     } catch (e) {
       setDeleteMsg(e instanceof LocalSaveError ? e.message : 'Não foi possível apagar. Confira a conexão com o servidor.');
     }
@@ -166,7 +163,7 @@ export default function SettingsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiUrl]);
 
-  // A identidade mudou (dados apagados, saída ou token revogado em outro aparelho): a lista era do usuário antigo.
+  // A identidade mudou (dados apagados, saída, pareamento ou token revogado em outro aparelho): a lista e o opt-in eram do usuário antigo.
   const shownIdentity = useRef(s.userId);
   useEffect(() => {
     if (shownIdentity.current === s.userId) return;
@@ -174,7 +171,9 @@ export default function SettingsScreen() {
     devicesGen.current++;
     setDevices(null);
     setDeviceConfirm(null);
+    setShareCrowd(null);
     void loadDevices();
+    void loadPrivacy();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.userId]);
 
