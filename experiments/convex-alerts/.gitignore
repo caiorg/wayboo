@@ -1,0 +1,5 @@
+.env.local
+node_modules/
+convex/_generated/
+package-lock.json
+results/
