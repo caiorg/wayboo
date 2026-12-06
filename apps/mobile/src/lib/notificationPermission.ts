@@ -15,7 +15,8 @@ const MESSAGE =
  */
 function explain(): Promise<void> {
   return new Promise((resolve) => {
-    Alert.alert(TITLE, MESSAGE, [{ text: 'Continuar', onPress: () => resolve() }], { cancelable: false });
+    // `cancelable: false` só impede o toque fora. Outro alerta fecha este por código e chama `onDismiss`, não `onPress`.
+    Alert.alert(TITLE, MESSAGE, [{ text: 'Continuar', onPress: () => resolve() }], { cancelable: false, onDismiss: () => resolve() });
   });
 }
 

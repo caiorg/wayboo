@@ -64,7 +64,7 @@ describe('askNotificationPermission no Android 13+', () => {
     await askNotificationPermission();
     expect(order).toEqual(['explicação', 'pedido']);
     expect(alert.mock.calls[0]?.[1]).toMatch(/continua com a tela bloqueada/);
-    expect(alert.mock.calls[0]?.[3]).toEqual({ cancelable: false });
+    expect(alert.mock.calls[0]?.[3]).toMatchObject({ cancelable: false });
     // Sem `rationale`: o diálogo do RN repetiria a explicação nos pedidos seguintes.
     expect(request).toHaveBeenCalledWith(PERMISSION);
     expect(useSettings.getState().notificationPrompt).toBe('explained');
@@ -78,6 +78,12 @@ describe('askNotificationPermission no Android 13+', () => {
     expect(request).not.toHaveBeenCalled();
     tap();
     await asking;
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('outro alerta fechar a explicação por código não trava o pedido', async () => {
+    alert.mockImplementation((_t, _m, _buttons, options) => options?.onDismiss?.());
+    await askNotificationPermission();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
