@@ -212,13 +212,13 @@ Três volumes de usuários ativos por mês, ou seja, usuários que navegam: 1.00
 
 ### A conta
 
-Convex Cloud, por mês. No desenho da camada de armazenamento, o Fastify continua na frente, então o cenário soma um Fastify sem estado no Railway.
+Convex Cloud, por mês. No desenho da camada de armazenamento, o Fastify continua na frente, então o cenário soma um Fastify sem estado no Railway. A análise do lote continua no Fastify, então ele precisa das mesmas réplicas do cenário do Railway.
 
 | Usuários ativos | Chamadas | I/O (como hoje / incremental) | Convex (como hoje / incremental) | Fastify no Railway | Total (como hoje / incremental) |
 | --- | --- | --- | --- | --- | --- |
 | 1.000 | 6 milhões | 379 GB / 61 GB | US$ 91 / US$ 27 | US$ 20 | US$ 111 / US$ 47 |
 | 10.000 | 60 milhões | 3.790 GB / 610 GB | US$ 855 / US$ 219 | US$ 20 | US$ 875 / US$ 239 |
-| 50.000 | 300 milhões | 18.950 GB / 3.050 GB | US$ 4.479 / US$ 1.299 | US$ 60 | US$ 4.539 / US$ 1.359 |
+| 50.000 | 300 milhões | 18.950 GB / 3.050 GB | US$ 4.479 / US$ 1.299 | US$ 65 | US$ 4.544 / US$ 1.364 |
 
 Exemplo da linha de 10.000, no cenário incremental: US$ 25 de base, mais 35 milhões de chamadas excedentes a US$ 2 (US$ 70), mais 560 GB de I/O excedente a US$ 0,20 (US$ 112), mais 100 GB de saída excedente a US$ 0,12 (US$ 12), igual a US$ 219.
 
@@ -228,10 +228,11 @@ Railway com Fastify e SQLite, por mês:
 | --- | --- | --- | --- | --- | --- |
 | 1.000 | 2 / 17 | 0,08 vCPU | 0,25 GB de RAM, 0,03 vCPU em média, 5 GB de volume, 15 GB de saída | US$ 4,60 | US$ 20 |
 | 10.000 | 20 / 167 | 0,83 vCPU | 0,5 GB, 0,15 vCPU, 50 GB, 150 GB | US$ 23 | US$ 23 |
-| 50.000 | 102 / 833 | 4,2 vCPU | não cabe num processo; com Postgres: duas réplicas da API (1 GB e 0,5 vCPU no total) e Postgres (2 GB, 0,3 vCPU, 250 GB) | US$ 121 | US$ 121 |
+| 50.000 | 102 / 833 | 4,2 vCPU | não cabe num processo; com Postgres: seis réplicas da API (até 0,7 vCPU cada no pico; 1,5 GB e 0,5 vCPU em média no total) e Postgres (2 GB, 0,3 vCPU, 250 GB) | US$ 126 | US$ 126 |
 
 Leitura dos números:
 
+- O Railway cobra o uso medido, não o reservado. Por isso o pico de 4,2 vCPU pesa na quantidade de réplicas (cada uma é uma thread de Node, com teto de 1 vCPU), e a conta usa a CPU média mais a RAM de base de cada réplica.
 - O Node roda o SQLite síncrono numa thread só. Com 5 ms por lote, um processo satura perto de 200 lotes por segundo, ou cerca de 3.000 pessoas navegando ao mesmo tempo. O volume de 10.000 fica a 83% disso no pico. Esse é o gatilho real do adaptador Postgres, e depende da medição do custo do lote.
 - Mesmo com a leitura do ao vivo reescrita, o Convex sai 2 a 11 vezes mais caro que o Railway nesses volumes. A maior parte vem das chamadas (6.000 por usuário) e do I/O.
 - Nos dois cenários, os dados ficam fora do Brasil. O Railway também não tem região na América do Sul, e o DPA dele também não cita a LGPD.
