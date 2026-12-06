@@ -514,6 +514,27 @@ describe('pareamento', () => {
     expect(useSettings.getState().credentials[url]).toBeUndefined();
   });
 
+  it('401 durante o pareamento espera o pareamento e não registra um usuário novo por cima', async () => {
+    const { api, server, useSettings, url, before, other } = await setup();
+    // Com outro aparelho na conta antiga, o servidor só revoga o token deste.
+    server.addDevice(before.userId!);
+    const held = server.hold('POST /auth/pair');
+    const pairing = api.pair(server.issueCode(other));
+    await held.arrived;
+    // O servidor já revogou o token antigo; esta chamada leva 401.
+    const sent = server.calls.length;
+    const old = api.privacy();
+    await vi.waitFor(() => expect(server.calls.slice(sent)).toEqual([{ route: 'GET /privacy', token: before.token }]));
+    // Tempo para a recuperação do 401 agir antes da resposta do pareamento.
+    await new Promise((r) => setTimeout(r, 20));
+    held.release();
+
+    await expect(pairing).resolves.toEqual({ userId: other });
+    await expect(old).rejects.toThrow(/durante a chamada/);
+    expect(useSettings.getState().credentials[url]).toEqual({ token: server.pairBodies[0]!.token, userId: other });
+    expect(server.registered).toEqual([before.userId]);
+  });
+
   it('escrita do usuário antigo em curso não segue com a identidade nova', async () => {
     let reached!: () => void;
     const arrived = new Promise<void>((r) => (reached = r));
