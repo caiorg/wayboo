@@ -7,7 +7,7 @@ English · [Português](README.md)
 
 Wayboo is a navigation app for Android, iOS and the web. It times every street segment you drive, splits those times by weekday, Saturday or Sunday and by 30-minute slot, and feeds them into the arrival estimate for your next trip.
 
-Turn-by-turn navigation means sending your location to a server. With Wayboo, that server can be a machine you own, started with `docker compose up`. It never stores your name, email or phone number, and one tap in Settings exports or erases everything it holds about you. By default, your raw GPS trace leaves the database 24 hours after the trip ends, and the server operator can change that window with `GPS_RETENTION_HOURS`.
+Turn-by-turn navigation means sending your location to a server. With Wayboo, that server can be a machine you own, started with `docker compose up`. It never stores your name, email or phone number, and one tap in Settings exports or erases everything it holds about you. By default, your raw GPS trace leaves the database in the first cleanup pass after 24 hours have passed since the trip ended. Cleanup runs every hour, and the server operator can change the retention period with `GPS_RETENTION_HOURS`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="260" alt="Route plan with a copilot summary, live traffic and two routes compared">
@@ -38,7 +38,7 @@ A web build of the app is live at [wayboo.vercel.app](https://wayboo.vercel.app)
 
 ### Live traffic, opt-in only
 
-While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person, for up to 15 minutes. A segment affects anyone's estimate only after at least 3 distinct people drove it in the last 15 minutes, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person. A measurement counts toward estimates for 15 minutes, then leaves the database on the next read or write, or in the hourly cleanup. A segment affects anyone's estimate only after at least 3 distinct people drove it in the last 15 minutes, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
 
 ### Community alerts
 
@@ -119,7 +119,7 @@ The default region is Andorra, which is small enough for a test run. Disk and me
 
 [`docs/privacidade.md`](docs/privacidade.md), in Portuguese, lists every database table, what it holds, why, and for how long, plus what goes to outside services. A few highlights:
 
-- The raw GPS trace leaves the database `GPS_RETENTION_HOURS` hours after the trip ends. The default is 24, and `0` deletes it in the next cleanup pass, which runs every hour.
+- The raw GPS trace leaves the database in the first cleanup pass once `GPS_RETENTION_HOURS` hours have passed since the trip ended. Cleanup runs when the API starts and every hour. The default is 24, and `0` deletes it in the next pass.
 - The crowd model receives only each segment's relative duration, tagged with day type and 30-minute slot. It never receives a trace, a place or a `user_id`.
 - Outside self-hosting, the router gets the exact origin and destination, and search gets the query text plus your position rounded to about 1 km. None of these requests identify the user.
 

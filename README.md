@@ -7,7 +7,7 @@
 
 O Wayboo é um app de navegação para Android, iOS e web. Ele mede quanto tempo você leva em cada trecho de rua, separa por dia útil, sábado ou domingo e por faixa de 30 minutos, e usa essas medidas na previsão de chegada da próxima viagem.
 
-Para navegar, o app precisa mandar sua posição a um servidor. No Wayboo, esse servidor pode ser uma máquina sua, com um `docker compose up`. O servidor não guarda nome, e-mail nem telefone e entrega ou apaga todos os seus dados com um toque em Ajustes. No padrão, o rastro GPS sai do banco 24 horas depois do fim da viagem, e quem opera o servidor muda esse prazo em `GPS_RETENTION_HOURS`.
+Para navegar, o app precisa mandar sua posição a um servidor. No Wayboo, esse servidor pode ser uma máquina sua, com um `docker compose up`. O servidor não guarda nome, e-mail nem telefone e entrega ou apaga todos os seus dados com um toque em Ajustes. No padrão, o rastro GPS sai do banco na primeira rodada de limpeza depois de 24 horas do fim da viagem. A limpeza roda a cada hora, e quem opera o servidor muda o prazo em `GPS_RETENTION_HOURS`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="260" alt="Plano de rota com resumo do copiloto, trânsito ao vivo e duas rotas comparadas">
@@ -38,7 +38,7 @@ O build web do app está publicado em [wayboo.vercel.app](https://wayboo.vercel.
 
 ### Trânsito ao vivo, só com opt-in
 
-Durante a viagem, o app envia o GPS a cada 15 segundos, e o rastro fica no servidor pelo prazo de retenção. Com o aprendizado coletivo ligado, a API também guarda a medida de cada trecho terminado, uma por pessoa, por até 15 minutos. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
+Durante a viagem, o app envia o GPS a cada 15 segundos, e o rastro fica no servidor pelo prazo de retenção. Com o aprendizado coletivo ligado, a API também guarda a medida de cada trecho terminado, uma por pessoa. A medida conta no ETA por 15 minutos e depois sai do banco na leitura ou gravação seguinte, ou na limpeza de hora em hora. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
 
 ### Alertas da comunidade
 
@@ -119,7 +119,7 @@ O padrão é Andorra, que é pequena e serve para testar. Requisitos de disco e 
 
 [`docs/privacidade.md`](docs/privacidade.md) lista cada tabela do banco, o que ela guarda, para quê e por quanto tempo, além do que vai para serviços externos. Alguns pontos:
 
-- O rastro GPS bruto sai do banco `GPS_RETENTION_HOURS` horas depois do fim da viagem. O padrão é 24, e `0` apaga na rodada de limpeza seguinte, que roda a cada hora.
+- O rastro GPS bruto sai do banco na primeira rodada de limpeza depois de passadas `GPS_RETENTION_HOURS` horas do fim da viagem. A limpeza roda ao subir a API e a cada hora. O padrão é 24, e `0` apaga na rodada seguinte.
 - O agregado coletivo recebe só a duração relativa de cada trecho, com tipo de dia e faixa de 30 minutos. Não recebe rastro, lugar nem `user_id`.
 - Fora do self-host, o roteador recebe origem e destino exatos, e a busca recebe o texto buscado com sua posição arredondada para cerca de 1 km. Nenhum desses envios identifica o usuário.
 
