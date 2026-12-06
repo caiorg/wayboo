@@ -164,7 +164,16 @@ Se outro proxy já termina o TLS, deixe `GATEWAY_ADDRESS=:80` e publique o gatew
 
 ## O que ainda chama serviço externo
 
-- Clima: a API consulta o Open-Meteo (`OPEN_METEO_URL`). Sem acesso, o ETA segue sem o fator clima.
+Fora do Compose, a API usa por padrão o Valhalla, o Photon e o Open-Meteo públicos. O app não pede consentimento para esses envios. O motivo e o dado exato de cada envio estão em [`docs/privacidade.md`](privacidade.md#o-que-vai-para-serviços-externos). Para manter a localização dentro da rede:
+
+- Rotas: um Valhalla próprio em `VALHALLA_URL`. É o envio mais preciso, com origem, paradas e destino exatos. O Compose sobe o serviço `valhalla` e fixa `VALHALLA_URL=http://valhalla:8002`.
+- Busca, reverse, país do copiloto e feriados regionais: um Photon próprio em `PHOTON_URL`. O Compose sobe o serviço `photon` e fixa `PHOTON_URL=http://photon:2322`. Fora do Compose, aponte `PHOTON_URL` para um Photon na sua rede.
+- Feriados regionais: `REGIONAL_HOLIDAYS=off` desliga a consulta. O ETA passa a usar só os feriados nacionais. Use quando o Photon configurado for o público e você não quiser mandar a ele a região da origem.
+- Mapa: com `MAP_STYLE_URL` vazio, o app baixa os tiles direto do OpenFreeMap. O Compose serve os tiles pelo gateway e anuncia os estilos em `/health`.
+
+Com o Compose, rotas, busca, feriados e mapa ficam dentro da rede sem configuração. Continuam saindo:
+
+- Clima: a API consulta o Open-Meteo (`OPEN_METEO_URL`) com a origem em 3 casas decimais. O Compose não sobe um serviço de clima. Sem acesso, o ETA segue sem o fator clima.
 - IA: só se o `.env` configurar um provedor remoto, ou se o usuário cadastrar a própria chave na área de desenvolvedor do app (o app a manda nos cabeçalhos `x-ai-*`). Nesse caso, a API repassa a chave ao provedor escolhido sem gravá-la (ver `docs/privacidade.md`). `AI_PROVIDER=ollama` com um Ollama na rede local mantém tudo dentro.
 - Preparo: extrato (Geofabrik ou a URL configurada), dados auxiliares do Planetiler, índice do Photon, estilos, fontes e sprites do OpenFreeMap e a tabela de velocidades padrão do Valhalla. Tudo isso é baixado uma vez e fica nos volumes.
 

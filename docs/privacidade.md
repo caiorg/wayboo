@@ -64,18 +64,68 @@ A área de desenvolvedor do app mostra limites do servidor só a contas com o pa
 
 ## O que vai para serviços externos
 
-Ao planejar uma rota, a API manda dados de localização a serviços de terceiros, sem identificar o usuário. Cada URL é configurável, e no self-host (`docs/self-host.md`) o roteador e a busca rodam na própria máquina.
+A API manda dados de localização a três serviços de terceiros: o roteador (Valhalla), a busca (Photon) e o clima (Open-Meteo). Quem faz a chamada é o servidor, então o serviço vê o IP do servidor e o `USER_AGENT` do Wayboo. Nenhuma chamada leva token, `user_id`, id do aparelho ou IP do usuário. Cada URL é configurável, e no self-host os três podem rodar dentro da rede (ver [Self-host](#self-host-sem-envio-a-terceiros)).
 
-| Serviço | Padrão | O que recebe |
-| --- | --- | --- |
-| Roteador (`VALHALLA_URL`) | `valhalla1.openstreetmap.de` | Origem, paradas e destino exatos |
-| Clima (`OPEN_METEO_URL`) | `api.open-meteo.com` | Origem com 3 casas decimais (cerca de 110 m) |
-| Busca (`PHOTON_URL`), feriados regionais | `photon.komoot.io` | Centro da célula geohash de cerca de 1,2 × 0,6 km da origem, no máximo uma vez por célula a cada 7 dias, só em fuso do Brasil. `REGIONAL_HOLIDAYS=off` desliga |
-| Busca (`PHOTON_URL`), `/geocode` | `photon.komoot.io` | O texto buscado e a posição do usuário com 2 casas decimais (cerca de 1 km). A busca com posição faz duas consultas em paralelo: uma restrita à região e outra ampla |
-| Busca (`PHOTON_URL`), `/reverse` | `photon.komoot.io` | A coordenada que o app envia |
-| Busca (`PHOTON_URL`), país do copiloto | `photon.komoot.io` | Centro da célula geohash de cerca de 4,9 × 4,9 km da origem. Só quando o destino achado fica a mais de 100 km. A resposta fica em cache por 24 h; pedidos simultâneos na mesma célula ou depois de uma falha consultam de novo. A busca do mesmo pedido já mandou a origem com 2 casas decimais ao mesmo serviço |
+Os caches abaixo ficam na memória do processo da API, valem para todos os usuários e somem quando a API reinicia. O código está em `apps/api/src/providers/routing.ts`, `apps/api/src/providers/geo-services.ts` e `apps/api/src/holidays.ts`.
 
-Nenhum desses envios pede consentimento separado no app. A decisão de exigir opt-in para eles está em aberto.
+### Roteador (`VALHALLA_URL`, padrão `valhalla1.openstreetmap.de`)
+
+| Chamada | Dado enviado | Precisão | Quando | Cache |
+| --- | --- | --- | --- | --- |
+| `/route` | Origem, paradas e destino, e as opções de pedágio, rodovia e balsa | Exata, como o app manda | Cada `POST /plan`, cada recálculo de rota e o plano de uma sugestão sem rota habitual guardada. No copiloto, um pedido com parada faz antes uma rota provisória entre origem e destino | Nenhum na API. `/suggestions` reaproveita a rota habitual guardada em `routine_routes` (ver a tabela acima) |
+| `/trace_attributes` | O traçado da rota que o próprio Valhalla devolveu, em pedaços, para ler os limites de velocidade | A do traçado devolvido | Logo depois de cada `/route`, menos na rota provisória do copiloto | Nenhum |
+
+É o envio mais preciso, porque o roteador precisa dos pontos exatos para traçar a rota. O `/trace_attributes` não manda dado novo, porque o traçado veio do próprio Valhalla. O rastro GPS da viagem nunca vai para o roteador.
+
+### Busca (`PHOTON_URL`, padrão `photon.komoot.io`)
+
+| Uso | Dado enviado | Precisão | Quando | Cache |
+| --- | --- | --- | --- | --- |
+| Busca do app (`GET /geocode`) | O texto digitado e a posição do usuário | 2 casas decimais (cerca de 1 km). O app já arredonda antes de enviar, e a API arredonda de novo | Depois de 350 ms sem digitar, com 3 letras ou mais. Com posição, são duas consultas em paralelo, uma restrita a uma caixa de 1° (cerca de 110 km) para cada lado da posição arredondada e outra ampla. Se a busca tem número de porta e nenhum resultado traz a rua, a API repete as duas só com o nome da rua | 10 minutos por combinação idêntica de parâmetros. Falha não fica em cache |
+| Toque longo no mapa (`GET /reverse`) | O ponto tocado, que é o destino escolhido e não a posição do usuário | 6 casas decimais (cerca de 10 cm) | A cada toque longo fora da navegação | Nenhum |
+| Destino do copiloto (`POST /assistant`) | O destino que o copiloto extraiu do pedido e a origem | 2 casas decimais | Cada pedido com destino por nome. É a mesma busca do app, com até 10 resultados | O da busca do app |
+| País do copiloto, desde o #230 | Centro da célula geohash de precisão 5 da origem | Célula de cerca de 4,9 × 4,9 km | Só quando o destino achado fica a mais de 100 km da origem | 24 horas por célula. Pedidos simultâneos na mesma célula e pedidos depois de uma falha consultam de novo |
+| Paradas do copiloto (`POST /assistant`) | Os termos da categoria ("posto", "farmácia" e outros) ou o nome pedido, a origem e a caixa que envolve a rota provisória com folga de 0,006° | Origem com 2 casas decimais. Caixa com 4 casas (cerca de 11 m) | Pedido com parada, até duas paradas, uma consulta por termo | O da busca do app |
+| Feriados regionais | Centro da célula geohash de precisão 6 da origem | Célula de cerca de 1,2 × 0,6 km | Cada plano, inclusive os do copiloto e das sugestões, só em fuso do Brasil e com `REGIONAL_HOLIDAYS` ligado. `GET /suggestions` manda a célula da posição atual | 7 dias por célula. Depois de uma falha, a célula fica 10 minutos sem nova consulta |
+
+O país do copiloto não manda dado novo, porque a busca do mesmo pedido já mandou a origem com 2 casas decimais. A caixa das paradas sai da rota provisória, que o Valhalla traçou com origem e destino, então ela mostra ao Photon a região do trajeto. Os feriados mandam uma célula de cerca de 1 km, a mesma ordem de grandeza da busca.
+
+### Clima (`OPEN_METEO_URL`, padrão `api.open-meteo.com`)
+
+| Dado enviado | Precisão | Quando | Cache |
+| --- | --- | --- | --- |
+| Origem | 3 casas decimais (cerca de 110 m) | Cada plano, inclusive os do copiloto e das sugestões | 10 minutos por célula geohash de precisão 5 (cerca de 4,9 km). Falha também fica 10 minutos, e o ETA segue sem o fator clima |
+
+O Open-Meteo recebe a primeira origem que cair na célula. As outras origens da mesma célula, nos 10 minutos seguintes, usam o cache.
+
+### Mapa
+
+O app baixa os tiles direto do OpenFreeMap (`tiles.openfreemap.org`) quando o servidor não anuncia estilos próprios em `/health` (`MAP_STYLE_URL`). Esse pedido sai do aparelho, sem passar pela API. O OpenFreeMap vê o IP do aparelho e os tiles da área exibida, e também os do corredor da rota quando o usuário baixa a área offline. O self-host serve os tiles pelo gateway.
+
+### Provedor de IA
+
+Só com um provedor configurado no servidor ou com a chave do próprio usuário (ver [Chave de IA do usuário](#chave-de-ia-do-usuário-byok)). O copiloto manda o texto do pedido. O resumo do plano manda o nome do destino, as ruas principais, os tempos, o clima e o fator "Trânsito agora". A narrativa de `GET /insights` manda os nomes dos lugares, as rotinas e as contagens. Nenhum dos três manda coordenadas.
+
+### Por que não há opt-in
+
+Em 2026-12-06 (#110), ficou decidido que os envios ao Photon e ao Open-Meteo continuam sem consentimento separado no app, e o envio ao Valhalla também. Três motivos:
+
+- O dado é grosso. Photon e Open-Meteo recebem a posição com 2 ou 3 casas decimais ou o centro de uma célula de 1 a 5 km. A exceção é o toque longo, que manda o ponto escolhido como destino, não a posição do usuário.
+- Nenhuma chamada leva identificador. O serviço vê o IP do servidor, não o do usuário, e não consegue ligar duas consultas à mesma pessoa. Os caches por célula ainda juntam consultas de usuários diferentes.
+- O envio é necessário para a função. Sem o Valhalla não há rota, sem o Photon não há busca nem destino do copiloto, e sem o reverse o servidor não sabe o país nem o estado da origem. Um opt-in desligado deixaria o app sem rota e sem busca, ou exigiria um servidor próprio.
+
+O Valhalla recebe origem e destino exatos e não se encaixa no primeiro motivo. Para ele valem os outros dois. O roteador precisa dos pontos exatos, e a chamada também não leva identificador.
+
+Quem não quer nenhum desses envios tem as saídas da seção seguinte.
+
+### Self-host sem envio a terceiros
+
+O passo a passo está em [O que ainda chama serviço externo](self-host.md#o-que-ainda-chama-serviço-externo), no `docs/self-host.md`. Resumo:
+
+- `REGIONAL_HOLIDAYS=off` desliga a consulta dos feriados regionais. O ETA usa só os feriados nacionais.
+- Um Photon próprio (`PHOTON_URL`) recebe a busca, o reverse, o país do copiloto e os feriados. O `docker-compose.yml` já sobe um.
+- Um Valhalla próprio (`VALHALLA_URL`) recebe as rotas. O `docker-compose.yml` também já sobe um.
+- O clima não tem serviço no Compose. Sem acesso ao Open-Meteo, ou com `OPEN_METEO_URL` apontando para um endereço sem resposta, o ETA segue sem o fator clima.
 
 ## Chave de IA do usuário (BYOK)
 

@@ -17,9 +17,13 @@ reviews:
         variância), estabilidade numérica e se mudanças vêm com teste em packages/core/test.
     - path: "apps/api/src/**"
       instructions: |
-        Privacidade é requisito: compartilhamento de dados só com opt-in explícito e apenas o mínimo
-        necessário. Aponte coleta, log ou retenção de dados de localização além do necessário,
-        chaves de API em logs ou respostas e entradas sem validação zod.
+        Privacidade é requisito. Dado de um usuário que chega a outros usuários (agregado, trânsito ao
+        vivo) só com opt-in explícito. Envios a serviços de terceiros (Valhalla, Photon, Open-Meteo) não
+        pedem opt-in (decisão da #110): valem se não levam identificador (token, user_id, IP do usuário),
+        se mandam só a precisão que a função precisa e se estão listados em docs/privacidade.md, seção
+        "O que vai para serviços externos". Aponte envio novo ou mais preciso que não esteja nessa lista,
+        coleta, log ou retenção de localização além do necessário, chaves de API em logs ou respostas e
+        entradas sem validação zod.
     - path: "apps/mobile/src/**"
       instructions: |
         App Expo (web, Android, iOS). Verifique compatibilidade entre plataformas (.web.tsx vs nativo),
