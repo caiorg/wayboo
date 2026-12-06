@@ -1,32 +1,81 @@
-# Wayboo
-
-English · [Português](README.md)
-
-[![CI](https://github.com/caiorg/wayboo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/caiorg/wayboo/actions/workflows/ci.yml)
-[![License: AGPL-3.0](https://img.shields.io/github/license/caiorg/wayboo)](LICENSE)
-
-Wayboo is a navigation app for Android, iOS and the web. It times every street segment you drive, splits those times by weekday, Saturday or Sunday and by 30-minute slot, and feeds them into the arrival estimate for your next trip.
-
-Turn-by-turn navigation means sending your location to a server. With Wayboo, that server can be a machine you own, started with `docker compose up`. It never stores your name, email or phone number, and one tap in Settings exports or erases everything it holds about you. By default, your raw GPS trace leaves the database in the first cleanup pass after 24 hours have passed since the trip ended. Cleanup runs every hour, and the server operator can change the retention period with `GPS_RETENTION_HOURS`.
+<h1 align="center">Wayboo</h1>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="260" alt="Route plan with a copilot summary, live traffic and two routes compared">
-  <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-87/nav-393.png" width="260" alt="Navigation screen with the current maneuver, the next one and the arrival time">
-  <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-63-64/alertas.png" width="260" alt="Map with clustered community alerts">
+  A navigation app for Android, iOS and the web that learns how long each street segment takes you and runs on a server you own.
 </p>
 
-A web build of the app is live at [wayboo.vercel.app](https://wayboo.vercel.app). The interface is in Brazilian Portuguese.
+<p align="center">
+  <strong>English</strong> · <a href="README.md">Português</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/caiorg/wayboo/actions/workflows/ci.yml"><img src="https://github.com/caiorg/wayboo/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/caiorg/wayboo" alt="License: AGPL-3.0"></a>
+  <a href="https://wayboo.vercel.app"><img src="https://img.shields.io/badge/demo-wayboo.vercel.app-2563eb" alt="Web demo at wayboo.vercel.app"></a>
+</p>
+
+## TL;DR
+
+- **Estimates that learn.** Wayboo times every street segment you drive, split by weekday, Saturday or Sunday and by 30-minute slot, and uses those times in your next arrival estimate.
+- **Your own server.** `docker compose up` starts the API, routing, search and map tiles on a machine you control. After the initial setup, the only requests that leave it are the optional weather lookup and AI calls, if you pick a remote provider.
+- **Minimal data.** No name, email or phone number. By default, the raw GPS trace leaves the database in the first hourly cleanup after 24 hours have passed since the trip ended. One tap in Settings exports or erases everything.
+- **Opt-in live traffic.** With the default settings, a segment shows up only after at least 3 accounts, not counting the one asking for the route, drove it in the last 15 minutes.
+- **Optional AI.** The copilot runs on Anthropic, OpenAI, OpenRouter or a local Ollama model. Without AI, it follows fixed rules.
+- **Free.** The code is AGPL-3.0, and self-hosting is free and will stay free.
+
+> [!NOTE]
+> The app's interface, the docs and the comments in `.env.example` are in Brazilian Portuguese.
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-dark-pixel5.png">
+        <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-112/ao-vivo-light-pixel5.png" width="240" alt="Route plan with a copilot summary, live traffic and two routes compared">
+      </picture>
+      <br><sub>Route plan with copilot and live traffic</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-87/nav-393.png" width="240" alt="Navigation screen with the current maneuver, the next one and the arrival time">
+      <br><sub>Turn-by-turn with arrival time</sub>
+    </td>
+    <td align="center" width="33%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-63-64/alertas-escuro.png">
+        <img src="https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/way-63-64/alertas.png" width="240" alt="Map with clustered community alerts">
+      </picture>
+      <br><sub>Community alerts on the map</sub>
+    </td>
+  </tr>
+</table>
 
 ## What works today
 
 ### Arrival estimates that learn
 
-- The router (Valhalla) gives a free-flow time for each segment. Wayboo learns the ratio between the time you actually took and that baseline, per segment, day type and 30-minute slot, and older measurements count for less.
+Each estimate starts from the free-flow time the router (Valhalla) gives for each segment and applies the ratio Wayboo measured there. It comes with a range, for example "11 min (between 8 and 15 min)".
+
+```mermaid
+flowchart LR
+  R["Valhalla<br/>free-flow time"] --> M["ETA model"]
+  H["Your history per segment,<br/>day type and 30-min slot"] --> M
+  C["Crowd pattern per<br/>day type and slot"] --> M
+  L["Live traffic<br/>opt-in only"] --> M
+  F["Rain, visibility<br/>and alerts on the route"] --> M
+  M --> E["11 min<br/>between 8 and 15 min"]
+```
+
+<details>
+<summary>How the model works</summary>
+
+- Wayboo learns the ratio between the time you actually took and the router's time, per segment, day type and 30-minute slot, and older measurements count for less.
 - Holidays count as Sundays. The API computes Brazil's national holidays, including the movable ones derived from Easter, and looks up state and city holidays in a per-city calendar built from the [feriados-brasil](https://github.com/joaopbini/feriados-brasil) dataset.
-- Every estimate comes with a range, for example "11 min (between 8 and 15 min)". At rush hour, with no history and no live data, the range widens and the app says why.
+- At rush hour, with no history and no live data, the range widens and the app says why.
 - New users get the crowd pattern for that day type and time slot, which carries no segment or place.
 - Rain, visibility and alerts on the route are learned factors. Weather comes from Open-Meteo.
 - Suggested routes are ranked by weights learned from the routes you pick. The weights cover time, distance, tolls, highways, turns, familiar roads, alerts and estimate uncertainty.
+
+</details>
 
 ### Navigation
 
@@ -38,25 +87,66 @@ A web build of the app is live at [wayboo.vercel.app](https://wayboo.vercel.app)
 
 ### Live traffic, opt-in only
 
-While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person. A measurement counts toward estimates during the live window, which is 15 minutes by default and can be shortened to 5 in the developer area. After that, it leaves the database on the next read or write, or in the hourly cleanup. A segment affects anyone's estimate only after at least 3 distinct people drove it within the window, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+A segment affects anyone's estimate only after at least 3 distinct accounts drove it within the live window, not counting the account asking for the route. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+
+```mermaid
+flowchart LR
+  G["App uploads GPS<br/>every 15 s"] --> S[("Raw trace<br/>24 h retention by default")]
+  G -->|"crowd learning on"| O[("One measurement per<br/>segment per person")]
+  O --> Q{"3 or more accounts<br/>within the window?"}
+  Q -->|yes| E["Feeds the ETA<br/>and colors the map"]
+  Q -->|no| N["Affects no one's<br/>estimate"]
+```
+
+<details>
+<summary>Timing and limits</summary>
+
+- The server keeps the raw trace for the retention period whether or not you opted in.
+- The live window is 15 minutes by default and can be shortened to 5 in the developer area. After that, a measurement leaves the database on the next read or write, or in the hourly cleanup.
+- Each measurement loses half its weight every 5 minutes.
+- The account threshold is configurable from 2 to 100, and the code rejects anything below 2.
+- The threshold counts accounts, not people. Someone who creates several opted-in accounts can meet it alone and infer another person's measurement. [`docs/privacidade.md`](docs/privacidade.md) describes this risk.
+- Turning off the opt-in deletes your live measurements right away.
+
+</details>
 
 ### Community alerts
 
-There are eight alert types: crash, traffic, hazard, pothole, police, speed camera, road closed and flooding. Each type has its own lifetime, from 30 minutes for traffic to 180 days for speed cameras. An upvote renews the lifetime, and once downvotes outnumber upvotes by three, the alert disappears from the map.
+| Type | Lifetime |
+| --- | --- |
+| Traffic | 30 min |
+| Crash | 45 min |
+| Hazard | 1 h |
+| Police | 1 h |
+| Flooding | 3 h |
+| Road closed | 6 h |
+| Pothole | 14 days |
+| Speed camera | 180 days |
+
+An upvote renews the lifetime. Each downvote cuts a third of the type's lifetime, and once downvotes outnumber upvotes by three, the alert disappears from the map.
 
 ### AI copilot, optional
 
-- Free-text requests such as "ir pro trabalho passando num posto, sem pedágio, e chegar às 8:30" (go to work via a gas station, no tolls, arrive by 8:30) become a destination, stops, restrictions and a target time.
-- Before you start, a summary explains which route to take and why. The stats screen can write a summary of your commutes.
-- The server can use Anthropic, OpenAI, OpenRouter or a local Ollama model that needs no key and no outside service.
-- Anyone can bring their own Anthropic, OpenAI or OpenRouter key. On Android and iOS it stays in the Keychain or Keystore. On the web it sits in the browser's local storage, and the developer area warns about that. The key goes out only with AI requests, and the API never writes it to the database or the logs.
-- With no AI configured, the copilot parses the request and picks the route with fixed rules.
+Free-text requests such as "ir pro trabalho passando num posto, sem pedágio, e chegar às 8:30" (go to work via a gas station, no tolls, arrive by 8:30) become a destination, stops, restrictions and a target time. Before you start, a summary explains which route to take and why. The stats screen can write a summary of your commutes.
+
+| Provider | Key | Does the request leave the machine? |
+| --- | --- | --- |
+| Anthropic, OpenAI, OpenRouter | The server's, or each person's own | Yes |
+| Ollama | None | No, if Ollama runs on the same machine |
+| None | None | No. The copilot parses the request and picks the route with fixed rules |
+
+<details>
+<summary>Where each person's key is stored</summary>
+
+On Android and iOS the key stays in the Keychain or Keystore. On the web it sits in the browser's local storage, and the developer area warns about that. The key goes out only with AI requests, and the API never writes it to the database or the logs.
+
+</details>
 
 ### Your data
 
 - Each device identifies itself with a random 256-bit token. The server keeps only its SHA-256 hash.
 - Under Settings > Privacy, "Exportar meus dados" produces a JSON file with everything the server has tied to you, and "Apagar meus dados do servidor" deletes it, as Article 18 of Brazil's LGPD requires.
-- Settings lists your connected devices and lets you revoke any of them.
+- Settings lists your connected devices and lets you revoke any of them except the last active one. To sign out of that one, delete your data.
 
 ### Developer area
 
@@ -66,13 +156,14 @@ Tapping the version seven times under Settings > About opens the developer area.
 
 Wayboo is free software under the [AGPL-3.0](LICENSE). If you run a modified version as a network service, you have to offer its source code to the people who use it.
 
-The project commits to the following:
-
-- The self-hosted version is free and will stay free.
-- Self-hosting runs the same code as any future cloud the project operates. The only parts left out of this repository are the ones needed solely to run that cloud.
-- If the project ever charges for anything, it will charge for the infrastructure it hosts, never for the software.
-
-There is no pricing, plan or date.
+> [!IMPORTANT]
+> The project commits to the following:
+>
+> - The self-hosted version is free and will stay free.
+> - Self-hosting runs the same code as any future cloud the project operates. The only parts left out of this repository are the ones needed solely to run that cloud.
+> - If the project ever charges for anything, it will charge for the infrastructure it hosts, never for the software.
+>
+> There is no pricing, plan or date.
 
 ## Getting started
 
@@ -87,25 +178,37 @@ bun run api            # API at http://localhost:8787
 bun run web            # web app at http://localhost:8081, in a second terminal
 ```
 
-Out of the box, the API uses the public Valhalla and Photon servers and writes to a SQLite file at `apps/api/wayboo.db`. The comments in `.env.example` explain every variable and which sections to fill in for each setup. They are in Portuguese.
+Out of the box, the API uses the public Valhalla and Photon servers and writes to a SQLite file at `apps/api/wayboo.db`. The comments in `.env.example` explain every variable and which sections to fill in for each setup.
 
-On Android and iOS the app uses native modules that Expo Go doesn't ship, MapLibre among them, so you need a development build, either local or through EAS. The steps are in [`apps/mobile/README.md`](apps/mobile/README.md).
+> [!NOTE]
+> On Android and iOS the app uses native modules that Expo Go doesn't ship, MapLibre among them, so you need a development build, either local or through EAS. The steps are in [`apps/mobile/README.md`](apps/mobile/README.md).
 
-Other commands:
-
-```sh
-bun run typecheck                    # TypeScript across all three packages
-bun run test                         # Vitest across all three packages
-bun run seed --user <id>             # 20 days of synthetic home-to-work commutes for one user
-bun run simulate-live --api <url> --from <lat,lon> --to <lat,lon>
-                                     # synthetic drivers to exercise live traffic
-```
+| Command | What it does |
+| --- | --- |
+| `bun run typecheck` | Runs TypeScript across all three packages |
+| `bun run test` | Runs Vitest across all three packages |
+| `bun run seed --user <id>` | Creates 20 days of synthetic home-to-work commutes for one user |
+| `bun run simulate-live --api <url> --from <lat,lon> --to <lat,lon>` | Simulates drivers to exercise live traffic |
 
 All `simulate-live` options, and how to clean up the users it creates, are in [`docs/self-host.md`](docs/self-host.md#trânsito-ao-vivo-simulado).
 
 ### Self-hosting
 
-`docker-compose.yml` brings up the API, routing (Valhalla), search (Photon), map tiles (a PMTiles file built by Planetiler) and a Caddy gateway on a single port. After the initial setup, the only request that leaves the machine is the optional weather lookup. AI requests leave too if you configure a remote provider instead of Ollama.
+`docker-compose.yml` puts everything behind a Caddy gateway on a single port.
+
+```mermaid
+flowchart LR
+  App["App"] -->|"port 8080"| GW["Caddy"]
+  GW -->|"/"| API["API"]
+  GW -->|"/tiles"| T["PMTiles<br/>built by Planetiler"]
+  GW -->|"/map"| A["Styles, fonts<br/>and sprites"]
+  API --> V["Valhalla<br/>routing"]
+  API --> P["Photon<br/>search"]
+  API --> DB[("SQLite")]
+  API -.->|"optional"| W["Open-Meteo<br/>weather"]
+```
+
+On the first run, the stack downloads the OpenStreetMap extract and builds the map tiles and the routing graph. After that, the only request that leaves the machine is the weather lookup. AI requests leave too if you configure a remote provider instead of Ollama.
 
 ```sh
 cp .env.example .env   # set PUBLIC_URL, OSM_EXTRACT_URL and PHOTON_REGION
@@ -113,15 +216,35 @@ docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-The default region is Andorra, which is small enough for a test run. Disk and memory needs per region, HTTPS, running Ollama on the same machine and refreshing the data are covered in [`docs/self-host.md`](docs/self-host.md), which is in Portuguese.
+> [!TIP]
+> The default region is Andorra, which is small enough for a test run. Disk and memory needs per region, HTTPS, running Ollama on the same machine and refreshing the data are covered in [`docs/self-host.md`](docs/self-host.md).
 
 ## Privacy
 
-[`docs/privacidade.md`](docs/privacidade.md), in Portuguese, lists every database table, what it holds, why, and for how long, plus what goes to outside services. A few highlights:
+[`docs/privacidade.md`](docs/privacidade.md) lists every database table, what it holds, why, and for how long. The main deadlines:
 
-- The raw GPS trace leaves the database in the first cleanup pass once `GPS_RETENTION_HOURS` hours have passed since the trip ended. Cleanup runs when the API starts and every hour. The default is 24, and `0` deletes it in the next pass.
-- The crowd model receives only each segment's relative duration, tagged with day type and 30-minute slot. It never receives a trace, a place or a `user_id`.
-- Outside self-hosting, the router gets the exact origin and destination, and search gets the query text plus your position rounded to about 1 km. None of these requests identify the user.
+| Data | When it leaves the database |
+| --- | --- |
+| Raw GPS trace | In the first cleanup after `GPS_RETENTION_HOURS` hours have passed since the trip ended. The default is 24, and `0` deletes it in the next pass |
+| Live traffic measurement, opt-in only | At the end of the live window, 15 minutes by default. Turning off the opt-in deletes it right away |
+| Alerts you created | They leave the map when they expire. The row and its votes go `GPS_RETENTION_HOURS` hours later |
+| Trip history, learned times and places | When you delete them under Settings > Privacy |
+
+Cleanup runs when the API starts and every hour. The crowd model receives only each segment's relative duration, tagged with day type and 30-minute slot. It never receives a trace, a place or a `user_id`.
+
+<details>
+<summary>What goes to outside services when you don't self-host</summary>
+
+| Service | What it receives |
+| --- | --- |
+| Router (Valhalla) | Exact origin, stops and destination |
+| Weather (Open-Meteo) | Origin rounded to about 110 m |
+| Text search (Photon) | The query text and your position rounded to about 1 km |
+| Reverse search (Photon) | The coordinate the app sends, unrounded |
+
+None of these requests identify the user. The full list is in [`docs/privacidade.md`](docs/privacidade.md).
+
+</details>
 
 ## Architecture
 
@@ -134,17 +257,26 @@ The repository is a Bun workspaces monorepo, written entirely in TypeScript.
 | `packages/core` | ETA model, navigation, lanes, speed and shared types | Plain TypeScript, Zod is the only dependency |
 | `selfhost` | Gateway config | Caddy |
 
-Map data and search come from OpenStreetMap, with styles from OpenFreeMap, routes from Valhalla and addresses from Photon. CI runs the typecheck, the tests and the web build on every pull request.
+Map data and search come from OpenStreetMap, with styles from OpenFreeMap, routes from Valhalla and addresses from Photon.
 
 ## Contributing
 
-- Open an [issue](https://github.com/caiorg/wayboo/issues) for a bug or a proposal.
+Open an [issue](https://github.com/caiorg/wayboo/issues) for a bug or a proposal. Before you open a pull request, run what CI runs:
+
+```sh
+bun run typecheck
+bun run test
+bun test ./.github/scripts
+cd apps/mobile && bunx expo export --platform web
+```
+
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/) with the package as scope, for example `fix(mobile): ...` or `feat(api): ...`. The project writes commit messages and PR titles in Portuguese.
-- A pull request has to pass CI: `bun run typecheck`, `bun run test`, `bun test ./.github/scripts` and the web build (`bunx expo export --platform web` in `apps/mobile`).
 - CodeRabbit reviews every pull request, in Portuguese. In `apps/api` it checks whether location data is collected, logged or kept beyond what's needed. In `packages/core/src/learning` it checks the statistics of the ETA model.
 - UI text and documentation are in Portuguese.
-- Screenshots and other PR images go to the orphan branch `assets/pr-screenshots`, never to `main`. In the pull request, link each image by its raw URL on that branch, for example `https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/<folder>/<file>.png`.
 - For pull requests opened from a branch in this repository, each item in the `## Pendências` section of the description becomes an issue on merge. The format is defined in [`.github/scripts/pendencias.ts`](.github/scripts/pendencias.ts).
+
+> [!WARNING]
+> Screenshots and other PR images go to the orphan branch `assets/pr-screenshots`, never to `main`. In the pull request, link each image by its raw URL on that branch, for example `https://raw.githubusercontent.com/caiorg/wayboo/assets/pr-screenshots/<folder>/<file>.png`.
 
 ## License
 
