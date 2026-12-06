@@ -38,7 +38,7 @@ O build web do app está publicado em [wayboo.vercel.app](https://wayboo.vercel.
 
 ### Trânsito ao vivo, só com opt-in
 
-Durante a viagem, o app envia o GPS a cada 15 segundos, e o rastro fica no servidor pelo prazo de retenção. Com o aprendizado coletivo ligado, a API também guarda a medida de cada trecho terminado, uma por pessoa. A medida conta no ETA por 15 minutos e depois sai do banco na leitura ou gravação seguinte, ou na limpeza de hora em hora. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele nos últimos 15 minutos, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
+Durante a viagem, o app envia o GPS a cada 15 segundos, e o rastro fica no servidor pelo prazo de retenção. Com o aprendizado coletivo ligado, a API também guarda a medida de cada trecho terminado, uma por pessoa. A medida conta no ETA durante a janela do ao vivo, que tem 15 minutos no padrão e pode ser reduzida até 5 na área de desenvolvedor. Depois, ela sai do banco na leitura ou gravação seguinte, ou na limpeza de hora em hora. Um trecho só afeta o ETA de alguém quando pelo menos 3 pessoas distintas passaram por ele dentro da janela, sem contar quem pede a rota. O peso de cada medida cai pela metade a cada 5 minutos. O mínimo é configurável de 2 a 100, e o código recusa valores abaixo de 2. O mapa pinta os trechos lentos, e o plano mostra quantos minutos o trânsito de agora acrescenta.
 
 ### Alertas da comunidade
 

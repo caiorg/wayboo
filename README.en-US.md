@@ -38,7 +38,7 @@ A web build of the app is live at [wayboo.vercel.app](https://wayboo.vercel.app)
 
 ### Live traffic, opt-in only
 
-While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person. A measurement counts toward estimates for 15 minutes, then leaves the database on the next read or write, or in the hourly cleanup. A segment affects anyone's estimate only after at least 3 distinct people drove it in the last 15 minutes, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
+While you drive, the app uploads GPS every 15 seconds, and the server keeps that trace for the retention window. With crowd learning on, the API also keeps one measurement per finished segment per person. A measurement counts toward estimates during the live window, which is 15 minutes by default and can be shortened to 5 in the developer area. After that, it leaves the database on the next read or write, or in the hourly cleanup. A segment affects anyone's estimate only after at least 3 distinct people drove it within the window, not counting the person asking for the route. Each measurement loses half its weight every 5 minutes. The threshold is configurable from 2 to 100, and the code rejects anything below 2. Slow segments show up on the map, and the route plan shows how many minutes current traffic adds.
 
 ### Community alerts
 
