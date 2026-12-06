@@ -327,6 +327,7 @@ A fila vale para o processo da API inteiro. Com `VALHALLA_MAX_RPS=1`, ela libera
 - Um `/route` que esperaria mais que `valhallaQueueWaitS` (padrão 5 s, ajustável na [área de desenvolvedor](#limites-ajustáveis)) recebe 503 na hora, com `Retry-After`, sem ocupar a vez de ninguém.
 - Um `/trace_attributes` espera até 3 s. Passado esse prazo, o pedaço fica sem limite de velocidade e a rota segue sem ele.
 - No máximo 8 `/trace_attributes` ficam na fila ou em voo. Os excedentes também ficam sem limite.
+- A espera na fila conta no prazo do `/plan`. O `/route` tem até 20 s a partir da entrada na fila, e os limites de velocidade só entram se terminarem até 23 s. O app desiste do `/plan` em 25 s.
 
 Com a API em mais de um processo ou réplica, cada um tem a própria fila, e o total passa de 1 req/s. Por isso, mantenha a API de teste em uma réplica só.
 

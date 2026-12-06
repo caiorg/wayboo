@@ -1,7 +1,7 @@
 import type { Coord } from '@wayboo/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config';
-import { MAX_TRACES_IN_FLIGHT, valhalla } from '../src/providers/routing';
+import { MAX_TRACES_IN_FLIGHT, PLAN_BUDGET_MS, valhalla } from '../src/providers/routing';
 import type { HttpError } from '../src/providers/http';
 import { encodePolyline } from './helpers';
 
@@ -39,6 +39,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const traceOf = (encoded: string, edges: unknown[]) => ({ shape: encoded, edges, units: 'kilometers' });
 
 let routeResponse: unknown = ROUTE;
+/** Atraso da resposta do `/route`, em ms (com relógio falso nos testes que usam). */
+let routeDelayMs = 0;
 let traceHandler: (body: Record<string, unknown>) => Response = (b) => json(traceOf(String(b.encoded_polyline), []));
 const bodies: Record<string, unknown>[] = [];
 const traces: Record<string, unknown>[] = [];
@@ -49,6 +51,7 @@ beforeEach(() => {
   traces.length = 0;
   calls.length = 0;
   routeResponse = ROUTE;
+  routeDelayMs = 0;
   traceHandler = (b) => json(traceOf(String(b.encoded_polyline), []));
   vi.stubGlobal(
     'fetch',
@@ -58,6 +61,7 @@ beforeEach(() => {
       calls.push({ path: new URL(url).pathname, t: Date.now() });
       if (url === `${config.valhallaUrl}/route`) {
         bodies.push(body);
+        if (routeDelayMs) await new Promise((r) => setTimeout(r, routeDelayMs));
         return json(routeResponse);
       }
       if (url === `${config.valhallaUrl}/trace_attributes`) {
@@ -218,6 +222,22 @@ describe('roteador Valhalla: limite de velocidade', () => {
     expect(traces).toHaveLength(MAX_TRACES_IN_FLIGHT);
     // Os pedaços consultados vêm primeiro; os pulados ficam sem limite.
     expect(r!.speedLimits).toEqual([{ beginIdx: 0, endIdx: MAX_TRACES_IN_FLIGHT, kmh: 110 }]);
+  });
+
+  it('rota que demora volta sem limites antes do prazo do app', async () => {
+    vi.useFakeTimers();
+    try {
+      traceHandler = (b) => json(traceOf(String(b.encoded_polyline), [{ speed_limit: 60, begin_shape_index: 0, end_shape_index: 10 }]));
+      // Sobra menos que o mínimo para a consulta dos limites antes de `PLAN_BUDGET_MS`.
+      routeDelayMs = PLAN_BUDGET_MS - 500;
+      const pending = route();
+      await vi.advanceTimersByTimeAsync(routeDelayMs);
+      const [r] = await pending;
+      expect(traces).toHaveLength(0);
+      expect(r!.speedLimits).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('descarta os limites se o shape devolvido não bater com o da rota', async () => {
