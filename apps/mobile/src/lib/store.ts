@@ -173,9 +173,10 @@ export type ThemePref = 'system' | 'light' | 'dark';
 
 /**
  * Pedido da permissão de notificações no Android 13+ (`notificationPermission.ts`). `explained`: a explicação já
- * apareceu. `blocked`: o usuário recusou de vez e o sistema não mostra mais o pedido.
+ * apareceu. `denied`: o usuário recusou uma vez e o sistema ainda aceita outro pedido. `blocked`: o usuário recusou de
+ * vez e o sistema não mostra mais o pedido.
  */
-export type NotificationPrompt = 'none' | 'explained' | 'blocked';
+export type NotificationPrompt = 'none' | 'explained' | 'denied' | 'blocked';
 
 /** Mesma forma na chave das credenciais e no envio: `https://x/` e `https://x` são o mesmo servidor. */
 export function normalizeApiUrl(url: string): string {

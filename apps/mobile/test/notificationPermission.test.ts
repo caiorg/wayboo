@@ -91,24 +91,25 @@ describe('askNotificationPermission no Android 13+', () => {
   it('depois de uma recusa simples, pede de novo sem repetir a explicação', async () => {
     request.mockResolvedValueOnce('denied');
     await askNotificationPermission();
-    expect(useSettings.getState().notificationPrompt).toBe('explained');
+    expect(useSettings.getState().notificationPrompt).toBe('denied');
     await askNotificationPermission();
     expect(alert).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it('fechar o primeiro pedido sem escolher não conta como recusa definitiva', async () => {
+  it('fechar o diálogo sem escolher, mesmo mais de uma vez, não conta como recusa definitiva', async () => {
     // Sem recusa anterior, o Android não pede justificativa e o RN devolve `never_ask_again`.
-    request.mockResolvedValueOnce('never_ask_again');
+    request.mockResolvedValueOnce('never_ask_again').mockResolvedValueOnce('never_ask_again').mockResolvedValueOnce('never_ask_again');
+    await askNotificationPermission();
     await askNotificationPermission();
     expect(useSettings.getState().notificationPrompt).toBe('explained');
     await askNotificationPermission();
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
   });
 
   it('depois de uma recusa definitiva, não pede mais', async () => {
-    useSettings.setState({ notificationPrompt: 'explained' });
-    request.mockResolvedValueOnce('never_ask_again');
+    request.mockResolvedValueOnce('denied').mockResolvedValueOnce('never_ask_again');
+    await askNotificationPermission();
     await askNotificationPermission();
     expect(useSettings.getState().notificationPrompt).toBe('blocked');
     vi.clearAllMocks();

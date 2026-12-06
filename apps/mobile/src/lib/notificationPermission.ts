@@ -33,9 +33,10 @@ export async function askNotificationPermission(): Promise<void> {
       set({ notificationPrompt: 'explained' });
     }
     const result = await PermissionsAndroid.request(permission, { title: TITLE, message: MESSAGE, buttonPositive: 'Continuar' });
-    // O RN devolve `never_ask_again` quando o Android não pede justificativa. No primeiro pedido, isso só acontece se o
-    // usuário fechou o diálogo sem escolher: uma recusa ali devolve `denied`. Só um pedido posterior marca recusa definitiva.
-    if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN && notificationPrompt !== 'none') set({ notificationPrompt: 'blocked' });
+    // O RN devolve `never_ask_again` sempre que o Android não pede justificativa, o que inclui fechar o diálogo sem
+    // escolher antes de qualquer recusa. A primeira recusa devolve `denied`; só um `never_ask_again` depois dela é definitivo.
+    if (result === PermissionsAndroid.RESULTS.DENIED) set({ notificationPrompt: 'denied' });
+    else if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN && notificationPrompt === 'denied') set({ notificationPrompt: 'blocked' });
   } catch {
     // Sem a permissão, a navegação segue igual; só a notificação fica fora da gaveta.
   }
