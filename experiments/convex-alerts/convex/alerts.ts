@@ -75,7 +75,7 @@ async function castVote(ctx: MutationCtx, userId: string, alertId: Id<'alerts'>,
 export const report = mutation({
   args: { userId: v.string(), type: v.string(), lat: v.number(), lon: v.number(), note: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, b) => {
-    if (!(b.type in TTL_MIN)) throw new ConvexError({ status: 400, message: 'Tipo inválido' });
+    if (!Object.hasOwn(TTL_MIN, b.type)) throw new ConvexError({ status: 400, message: 'Tipo inválido' });
     if (b.note && b.note.length > 140) throw new ConvexError({ status: 400, message: 'Nota longa demais' });
     const now = Date.now();
     // Mesmo tipo a menos de ~80 m vira confirmação do alerta existente, não duplicata.

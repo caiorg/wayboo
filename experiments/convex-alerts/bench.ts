@@ -43,30 +43,47 @@ async function benchConvex() {
   const writer = new ConvexClient(CONVEX_URL);
   const center = { lat: -23.55, lon: -46.63 };
   const args = { ...box(center), now: Date.now(), viewer: 'sub' };
-  let waiting: { id: string | null; resolve: () => void } | null = null;
+  // `seen` é o estado mais recente que o assinante recebeu. Cada rodada espera um id fora do estado de antes dela.
   let seen = new Set<string>();
+  let onRows: ((ids: Set<string>) => void) | null = null;
   const first = new Promise<void>((resolve) => {
     sub.onUpdate(api.alerts.inBox, args, (rows: { id: string }[]) => {
-      const ids = new Set(rows.map((r) => r.id));
-      if (waiting && waiting.id && ids.has(waiting.id) && !seen.has(waiting.id)) waiting.resolve();
-      seen = ids;
+      seen = new Set(rows.map((r) => r.id));
+      onRows?.(seen);
       resolve();
     });
   });
   await first;
   const push: number[] = [];
-  for (let i = 0; i < REACTIVE; i++) {
+  let skipped = 0;
+  while (push.length < REACTIVE) {
+    const before = seen;
     const t0 = performance.now();
-    let resolveFn!: () => void;
-    const got = new Promise<void>((r) => (resolveFn = r));
-    waiting = { id: null, resolve: resolveFn };
+    let created: string | null = null;
+    let done!: () => void;
+    const got = new Promise<void>((r) => (done = r));
+    // A entrega pode chegar antes de a mutation responder; o `seen.has` abaixo cobre esse caso.
+    onRows = (ids) => {
+      if (created && ids.has(created)) done();
+    };
     const p = { lat: center.lat + rand(-0.04, 0.04), lon: center.lon + rand(-0.04, 0.04) };
-    const created = (await writer.mutation(api.alerts.report, { userId: `w-${i}`, type: 'accident', ...p })) as { id: string };
-    waiting.id = created.id;
-    if (seen.has(created.id)) resolveFn();
+    const res = (await writer.mutation(api.alerts.report, { userId: `w-${push.length}-${skipped}`, type: 'accident', ...p })) as { id: string };
+    // Confirmou um alerta que já existia: não há entrega nova para medir.
+    if (before.has(res.id)) {
+      onRows = null;
+      skipped++;
+      continue;
+    }
+    created = res.id;
+    if (seen.has(created)) done();
+    const timeout = setTimeout(() => done(), 5_000);
     await got;
+    clearTimeout(timeout);
+    onRows = null;
+    if (!seen.has(created)) throw new Error(`alerta ${created} não chegou ao assinante em 5 s (caixa com mais de 500 alertas?)`);
     push.push(performance.now() - t0);
   }
+  if (skipped) console.log(`  ${skipped} rodadas descartadas: o report confirmou um alerta existente`);
   stats('Convex reativo (mutation→assinante)', push);
   await sub.close();
   await writer.close();
@@ -77,7 +94,11 @@ async function benchFastify() {
   const reg = await fetch(`${API_URL}/auth/device`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
   if (!reg.ok) throw new Error(`registro falhou: ${reg.status}`);
   const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
-  const post = (body: object) => fetch(`${API_URL}/alerts`, { method: 'POST', headers, body: JSON.stringify(body) }).then((r) => r.json());
+  const ok = async (r: Response) => {
+    if (!r.ok) throw new Error(`${r.url}: HTTP ${r.status}`);
+    return r.json();
+  };
+  const post = (body: object) => fetch(`${API_URL}/alerts`, { method: 'POST', headers, body: JSON.stringify(body) }).then(ok);
   for (let i = 0; i < SEED; i++) await post({ type: 'hazard', ...spot() });
   const writes: number[] = [];
   for (let i = 0; i < N; i++) writes.push(await time(() => post({ type: 'traffic', ...spot() })));
@@ -85,7 +106,7 @@ async function benchFastify() {
   const reads: number[] = [];
   for (let i = 0; i < N; i++) {
     const q = new URLSearchParams(Object.entries(box(spot())).map(([k, v]) => [k, String(v)]));
-    reads.push(await time(() => fetch(`${API_URL}/alerts?${q}`, { headers }).then((r) => r.json())));
+    reads.push(await time(() => fetch(`${API_URL}/alerts?${q}`, { headers }).then(ok)));
   }
   stats('Fastify GET /alerts', reads);
 }

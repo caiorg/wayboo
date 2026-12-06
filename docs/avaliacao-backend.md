@@ -10,14 +10,14 @@ Recomendação: não adotar o Convex, nem como opção da nuvem. Prioridade suge
 
 O motivo mudou em relação à primeira versão. Com self-host gratuito e o mesmo código, o Fastify continua sendo a API do app em qualquer instalação. O Convex passaria a ser só o banco atrás dele. Nesse papel, ele perde o que tem de melhor, que é o app assinar consultas sem código de servidor, e mantém os custos:
 
-- Cada operação no banco ficou 10 a 17 vezes mais lenta na medição local (p50 de 13,7 ms contra 1,4 ms numa gravação de alerta).
+- Cada operação no banco ficou 10 a 18 vezes mais lenta nas duas rodadas da medição local (p50 de 13,0 ms contra 0,8 ms numa gravação de alerta, na rodada 2).
 - A cobrança por I/O cresce com o opt-in do trânsito ao vivo. Com 10.000 usuários ativos, a conta vai de US$ 239 a US$ 875 por mês, contra cerca de US$ 23 no Railway com SQLite.
 - Os limites de transação continuam quebrando a exclusão e a exportação atômicas de `docs/privacidade.md`.
 - Não há região no Brasil.
 
 O que vale fazer, em ordem:
 
-1. Medium: atualização de alertas por Server-Sent Events no Fastify. Dá o ganho visível do Convex (64 ms de entrega medidos no Convex contra 30 s de atraso médio com o polling de 60 s) em qualquer backend.
+1. Medium: atualização de alertas por Server-Sent Events no Fastify. Dá o ganho visível do Convex (44 a 64 ms de entrega medidos no Convex contra 30 s de atraso médio com o polling de 60 s) em qualquer backend.
 2. Medium: extrair a camada de armazenamento (contrato assíncrono por operação de domínio, com o SQLite como implementação de referência e testes de contrato). É pré-requisito de qualquer segundo backend.
 3. Low, com gatilho: adaptador Postgres quando a nuvem paga se aproximar do teto de um processo Node (estimado em torno de 10.000 usuários ativos, a confirmar com medição) ou quando a nuvem precisar de dados no Brasil.
 4. Low, com gatilho: PowerSync sobre o Postgres, só se o app passar a exigir uso offline além do que já faz.
@@ -135,15 +135,18 @@ O fluxo de alertas (`GET /alerts`, `POST /alerts` e `POST /alerts/:id/vote`) foi
 - Fastify: a API atual (`apps/api/src/server.ts`) com banco novo, rodando direto no macOS.
 - Os dois atendem em `127.0.0.1`. O encaminhamento de porta da VM pesa pouco: `GET /version` do Convex teve p50 de 0,38 ms contra 0,32 ms do `GET /health` do Fastify.
 - Carga: 2.000 alertas espalhados pela cidade de São Paulo antes da medição, depois 300 gravações e 300 leituras de uma janela de cerca de 10 km (em média 125 alertas por resposta). Requisições em série, um cliente.
+- Duas rodadas, cada uma com contêiner, volume e banco novos. A rodada 1 rodou com `docker stats` amostrando a cada 2 s em paralelo. A rodada 2 rodou sem essa amostragem, depois das correções do review no script (prazo de 5 s por entrega, descarte de rodadas em que o `report` confirma um alerta já existente e checagem de status HTTP). Na rodada 2, nenhuma entrega estourou o prazo e nenhuma rodada foi descartada, então as correções não mudariam a rodada 1. A diferença entre as duas é variação da máquina.
 
 ### Latência
 
-| Operação | Convex p50 / p95 / p99 | Fastify + SQLite p50 / p95 / p99 |
+p50 / p95 / p99, rodada 1 e rodada 2:
+
+| Operação | Convex | Fastify + SQLite |
 | --- | --- | --- |
-| Reportar alerta | 13,7 / 22,8 / 35,0 ms | 1,4 / 3,5 / 7,3 ms |
-| Alertas da janela, com `mine` e `myVote` | 37,7 / 68,3 / 141,4 ms | 2,2 / 4,8 / 9,3 ms |
-| Alertas da janela, sem quem pergunta | 17,4 / 24,7 ms (p50 / p95) | não medido |
-| Alerta novo até a tela de outro usuário | 64,0 / 88,5 / 122,2 ms (assinatura) | 30 s em média, até 60 s (polling atual) |
+| Reportar alerta | 13,7 / 22,8 / 35,0 ms e 13,0 / 19,0 / 29,0 ms | 1,4 / 3,5 / 7,3 ms e 0,8 / 4,2 / 7,1 ms |
+| Alertas da janela, com `mine` e `myVote` | 37,7 / 68,3 / 141,4 ms e 22,6 / 29,1 / 49,2 ms | 2,2 / 4,8 / 9,3 ms e 1,3 / 1,6 / 2,0 ms |
+| Alertas da janela, sem quem pergunta | 17,4 / 24,7 ms (p50 / p95, só na rodada 1) | não medido |
+| Alerta novo até a tela de outro usuário | 64,0 / 88,5 / 122,2 ms e 43,8 / 72,8 / 108,2 ms (assinatura) | 30 s em média, até 60 s (polling atual) |
 
 A leitura no Convex custa mais por dois motivos que a prova de conceito deixou visíveis. O índice aceita um intervalo só, então a consulta lê a faixa de latitude inteira e filtra a longitude depois. E o voto de quem pergunta vira uma busca por alerta, onde o SQLite faz um `LEFT JOIN`. Um campo de geohash reduziria a primeira parte. A segunda é do modelo de documentos.
 
@@ -153,7 +156,7 @@ A leitura no Convex custa mais por dois motivos que a prova de conceito deixou v
 | --- | --- | --- |
 | Imagem | 588 MB | 414 MB (`wayboo-api`, build local) |
 | RAM ociosa ao subir | 14,6 MiB | 76 MB de RSS local (com `tsx`); 106 MB em média no Railway |
-| RAM durante e depois da carga | 138 MiB de pico, 157 MiB ao fim | 253 MB de pico no Railway em 7 dias, com outro perfil de uso |
+| RAM durante e depois da carga | 138 MiB de pico e 157 MiB ao fim na rodada 1; 138 MiB ao fim na rodada 2 | 253 MB de pico no Railway em 7 dias, com outro perfil de uso |
 | Disco com cerca de 2.650 alertas e votos | 3,0 MB no volume | 4,7 MB (`bench.db` mais WAL ainda não consolidado) |
 | Passo de deploy | `npx convex deploy` com URL e admin key: 5,6 s | nenhum além da imagem |
 
@@ -170,7 +173,7 @@ O Convex não publica requisitos de hardware (README do self-host e página de s
 
 | Critério | Convex | Supabase | PocketBase | ElectricSQL | PowerSync | Turso |
 | --- | --- | --- | --- | --- | --- | --- |
-| Reatividade | Assinatura de query, medida em 64 ms | Realtime: Postgres Changes, Broadcast e Presence; a doc indica Broadcast acima de cerca de 3.000 assinantes na mesma mudança | SSE por coleção ou registro | Sincroniza leituras ("shapes"); não sincroniza escritas | Sincroniza para um SQLite no aparelho | CDC no README do Turso; sem assinatura por push documentada |
+| Reatividade | Assinatura de query, medida em 44 a 64 ms (p50) | Realtime: Postgres Changes, Broadcast e Presence; a doc indica Broadcast acima de cerca de 3.000 assinantes na mesma mudança | SSE por coleção ou registro | Sincroniza leituras ("shapes"); não sincroniza escritas | Sincroniza para um SQLite no aparelho | CDC no README do Turso; sem assinatura por push documentada |
 | Geoespacial | Índice com um intervalo; componente geoespacial em beta ou geohash próprio | PostGIS | Campo `geoPoint` e filtro `geoDistance`; índice espacial não informado | O que o Postgres tiver (sem limites de extensão, diz a doc) | PostGIS chega ao app como texto (WKB em hex); funções ST no servidor | Sem R*Tree nem extensões carregáveis; caixa por índice em `lat, lon` |
 | Offline do app | A doc de React Native não fala em offline | Sem cliente offline oficial | Não informado | PGlite ainda não roda em React Native; persistência no Expo não informada | SDK React Native e Expo com escrita local e fila de envio | Sync com escrita local, mas sem SDK oficial para React Native (só OP-SQLite, da comunidade) |
 | Self-host | Um contêiner de 588 MB, FSL que vira Apache-2.0 em dois anos | Cerca de 11 serviços, mínimo de 4 GB de RAM, 2 núcleos e 40 GB de SSD | Um binário com SQLite, MIT; pré-1.0, "NOT recommended for production critical applications"; repositório do GitHub arquivado em 2026-10-26 e movido para outro endereço | Imagem `electricsql/electric`, Apache-2.0, Postgres 14+ com replicação lógica | Imagem `journeyapps/powersync-service` (Open Edition, Apache-2.0), sem dashboard | libSQL server, MIT |

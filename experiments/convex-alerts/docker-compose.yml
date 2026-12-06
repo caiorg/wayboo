@@ -5,8 +5,9 @@ services:
     stop_grace_period: 10s
     stop_signal: SIGINT
     ports:
-      - "3210:3210"
-      - "3211:3211"
+      # Só na máquina local: `report` e `vote` não autenticam quem chama.
+      - "127.0.0.1:3210:3210"
+      - "127.0.0.1:3211:3211"
     volumes:
       - data:/convex/data
     environment:
