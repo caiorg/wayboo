@@ -2,20 +2,24 @@ name: DCO
 
 # Falha se algum commit do PR não tiver "Signed-off-by" com o email do autor.
 # Regras e isenções em .github/scripts/dco.ts; como assinar em CONTRIBUTING.md.
+# pull_request_target roda o workflow e o script da base, então um PR não altera o check.
+# Nunca faça checkout do código do PR aqui: os commits chegam só como dados da API.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: dco-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   dco:
+    # Em "edited", só a troca de base muda os commits do PR.
+    if: github.event.action != 'edited' || github.event.changes.base
+    # No nível do job, uma edição de título pulada não cancela a conferência em andamento.
+    concurrency:
+      group: dco-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

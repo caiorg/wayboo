@@ -91,6 +91,6 @@ O `--signoff` adiciona a sua assinatura. Se a branch tiver commits de outra pess
 
 - Commits de merge, como os do botão "Update branch" do GitHub.
 - Commits do `dependabot[bot]` e do `github-actions[bot]`.
-- Os commits anteriores à adoção do DCO. O check vale para PRs abertos ou atualizados depois dela.
+- Os commits que já estavam na `main` antes da adoção do DCO. Todo commit de um PR precisa de assinatura, inclusive commit antigo num PR reaberto.
 
 A regra está em [`.github/scripts/dco.ts`](.github/scripts/dco.ts).
