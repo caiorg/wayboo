@@ -162,6 +162,8 @@ O Wayboo é software livre sob a [AGPL-3.0](LICENSE). Quem oferece uma versão m
 >
 > Não há preço, plano nem data definidos.
 
+A governança que sustenta esses compromissos está em [`GOVERNANCE.md`](GOVERNANCE.md).
+
 ## Começar
 
 ### Desenvolvimento
@@ -258,7 +260,9 @@ Mapa e busca vêm do OpenStreetMap, com estilos do OpenFreeMap, rotas do Valhall
 
 ## Como contribuir
 
-Abra uma [issue](https://github.com/caiorg/wayboo/issues) para bug ou proposta. Antes de abrir um PR, rode o mesmo que o CI:
+Abra uma [issue](https://github.com/caiorg/wayboo/issues) para bug ou proposta. O passo a passo de um PR e o DCO estão em [`CONTRIBUTING.md`](CONTRIBUTING.md). A licença das contribuições e quem decide no projeto estão em [`GOVERNANCE.md`](GOVERNANCE.md).
+
+Antes de abrir um PR, rode o mesmo que o CI:
 
 ```sh
 bun run typecheck
@@ -268,6 +272,7 @@ cd apps/mobile && bunx expo export --platform web
 ```
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/pt-br/) em português, com o pacote como escopo, por exemplo `fix(mobile): ...` ou `feat(api): ...`. O mesmo vale para o título do PR.
+- Assine cada commit com `git commit -s`. O projeto usa o DCO, sem CLA, e o check `DCO` falha o PR se algum commit não tiver `Signed-off-by` com o email do autor.
 - O CodeRabbit revisa todo PR em português. Em `apps/api`, ele confere se algum dado de localização é coletado, logado ou guardado além do necessário. Em `packages/core/src/learning`, confere a estatística do modelo de ETA.
 - Os textos da interface e a documentação são em português.
 - Em PRs abertos a partir de uma branch deste repositório, cada item da seção `## Pendências` do corpo vira uma issue no merge. O formato está em [`.github/scripts/pendencias.ts`](.github/scripts/pendencias.ts).
