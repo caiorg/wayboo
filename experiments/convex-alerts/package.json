@@ -1,0 +1,14 @@
+{
+  "name": "wayboo-experiment-convex-alerts",
+  "private": true,
+  "type": "module",
+  "description": "Experimento da #231: alertas portados para o Convex self-hosted. Fora dos workspaces e do caminho de produção.",
+  "scripts": {
+    "deploy": "convex deploy --yes",
+    "bench": "node --experimental-strip-types bench.ts"
+  },
+  "dependencies": {
+    "convex": "1.51.1"
+  },
+  "license": "AGPL-3.0-only"
+}

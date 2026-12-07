@@ -1,0 +1,22 @@
+# Experimento da #231. Só o backend do Convex, sem dashboard, com o beacon desligado.
+services:
+  backend:
+    image: ghcr.io/convex/convex-backend:${CONVEX_REV:-latest}
+    stop_grace_period: 10s
+    stop_signal: SIGINT
+    ports:
+      # Só na máquina local: `report` e `vote` não autenticam quem chama.
+      - "127.0.0.1:3210:3210"
+      - "127.0.0.1:3211:3211"
+    volumes:
+      - data:/convex/data
+    environment:
+      - DISABLE_BEACON=true
+      - DOCUMENT_RETENTION_DELAY=172800
+      - RUST_LOG=warn
+    healthcheck:
+      test: curl -f http://localhost:3210/version
+      interval: 5s
+      start_period: 10s
+volumes:
+  data:
