@@ -45,13 +45,16 @@ async function benchConvex() {
   const writer = new ConvexClient(CONVEX_URL);
   const center = { lat: -23.55, lon: -46.63 };
   const args = { ...box(center), now: Date.now(), viewer: 'sub' };
-  // `seen` é o estado mais recente que o assinante recebeu. Cada rodada espera um id fora do estado de antes dela.
+  // `seen` é o estado mais recente que o assinante recebeu. `arrivedAt` guarda quando cada id chegou nele.
   let seen = new Set<string>();
-  let onRows: ((ids: Set<string>) => void) | null = null;
+  const arrivedAt = new Map<string, number>();
+  let onRows: (() => void) | null = null;
   const first = new Promise<void>((resolve) => {
     sub.onUpdate(api.alerts.inBox, args, (rows: { id: string }[]) => {
+      const now = performance.now();
       seen = new Set(rows.map((r) => r.id));
-      onRows?.(seen);
+      for (const id of seen) if (!arrivedAt.has(id)) arrivedAt.set(id, now);
+      onRows?.();
       resolve();
     });
   });
@@ -61,33 +64,28 @@ async function benchConvex() {
   while (push.length < REACTIVE) {
     const before = seen;
     const t0 = performance.now();
-    let created: string | null = null;
-    let done!: () => void;
-    const got = new Promise<void>((r) => (done = r));
-    // O prazo conta desde `t0`, com a mutation dentro dele.
-    const timeout = setTimeout(() => done(), DEADLINE_MS);
-    // A entrega pode chegar antes de a mutation responder; o `seen.has` abaixo cobre esse caso.
-    onRows = (ids) => {
-      if (created && ids.has(created)) done();
-    };
-    const p = { lat: center.lat + rand(-0.04, 0.04), lon: center.lon + rand(-0.04, 0.04) };
-    const res = (await writer.mutation(api.alerts.report, { userId: `w-${push.length}-${skipped}`, type: 'accident', ...p })) as { id: string };
-    // Confirmou um alerta que já existia: não há entrega nova para medir.
-    if (before.has(res.id)) {
-      clearTimeout(timeout);
+    // O prazo conta desde `t0` e cobre a mutation: o ConvexClient reenvia a mutation ao reconectar em vez de
+    // rejeitar, então sem o prazo uma queda de conexão travaria o benchmark.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`rodada sem entrega em ${DEADLINE_MS / 1000} s (caixa com mais de 500 alertas?)`)), DEADLINE_MS);
+    });
+    try {
+      const p = { lat: center.lat + rand(-0.04, 0.04), lon: center.lon + rand(-0.04, 0.04) };
+      const report = writer.mutation(api.alerts.report, { userId: `w-${push.length}-${skipped}`, type: 'accident', ...p }) as Promise<{ id: string }>;
+      const { id } = await Promise.race([report, deadline]);
+      // Confirmou um alerta que já existia: não há entrega nova para medir.
+      if (before.has(id)) {
+        skipped++;
+        continue;
+      }
+      // A entrega pode ter chegado antes de a mutation responder; nesse caso `arrivedAt` já tem o id.
+      if (!arrivedAt.has(id)) await Promise.race([new Promise<void>((r) => (onRows = () => arrivedAt.has(id) && r())), deadline]);
+      push.push(arrivedAt.get(id)! - t0);
+    } finally {
+      clearTimeout(timer);
       onRows = null;
-      skipped++;
-      continue;
     }
-    created = res.id;
-    if (seen.has(created)) done();
-    await got;
-    clearTimeout(timeout);
-    onRows = null;
-    const elapsed = performance.now() - t0;
-    if (!seen.has(created) || elapsed > DEADLINE_MS)
-      throw new Error(`alerta ${created} não chegou ao assinante em ${DEADLINE_MS / 1000} s (caixa com mais de 500 alertas?)`);
-    push.push(elapsed);
   }
   if (skipped) console.log(`  ${skipped} rodadas descartadas: o report confirmou um alerta existente`);
   stats('Convex reativo (mutation→assinante)', push);
