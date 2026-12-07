@@ -96,7 +96,7 @@ O país do copiloto não manda dado novo, porque a busca do mesmo pedido já man
 | --- | --- | --- | --- |
 | Origem | 3 casas decimais (cerca de 110 m) | Cada plano, inclusive os do copiloto e das sugestões | 10 minutos por célula geohash de precisão 5 (cerca de 4,9 km). Falha também fica 10 minutos, e o ETA segue sem o fator clima |
 
-Enquanto a resposta da célula estiver no cache, as outras origens da mesma célula não vão ao Open-Meteo. Ela fica até 10 minutos, ou menos se sair pelo teto de 2.000 células. Antes disso, cada pedido consulta o serviço. A API não junta chamadas em andamento, então pedidos simultâneos na mesma célula com o cache vazio mandam cada um a própria origem.
+Enquanto a resposta da célula estiver no cache, as outras origens da mesma célula não vão ao Open-Meteo. Ela fica até 10 minutos, ou menos se sair pelo teto de 2.000 células. Enquanto a célula não tem resposta em cache, cada pedido consulta o serviço. A API não junta chamadas em andamento, então pedidos simultâneos na mesma célula com o cache vazio mandam cada um a própria origem.
 
 ### Mapa
 
