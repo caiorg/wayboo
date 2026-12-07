@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // Na fase de import ela não tem prazo; depois, cada `appWith` só reavalia `src` e usa o código já transformado.
 import '../src/app';
 import type { buildApp } from '../src/app';
-import { ipKey } from '../src/rate-limit';
+import { ipKey, spacingQueue } from '../src/rate-limit';
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -144,5 +144,83 @@ describe('ipKey', () => {
     expect(ipKey('2001:0db8:0001:0002:ffff:0:0:9%eth0')).toBe('2001:db8:1:2::/64');
     expect(ipKey('::1')).toBe('0:0:0:0::/64');
     expect(ipKey('203.0.113.1')).toBe('203.0.113.1');
+  });
+});
+
+describe('spacingQueue', () => {
+  /** Instantes (ms desde o início) em que cada chamada recebeu a vez, ou `false` se desistiu. */
+  function track(q: ReturnType<typeof spacingQueue>, calls: [priority: number, maxWaitMs: number][]) {
+    const start = Date.now();
+    const at: (number | false | undefined)[] = calls.map(() => undefined);
+    calls.forEach(([p, w], i) => void q.acquire(p, w).then((ok) => (at[i] = ok && Date.now() - start)));
+    return at;
+  }
+
+  it('libera uma chamada por intervalo, na ordem de chegada', async () => {
+    vi.useFakeTimers();
+    const at = track(spacingQueue(1000), [[0, 5000], [0, 5000], [0, 5000]]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(at).toEqual([0, 1000, 2000]);
+  });
+
+  it('a menor prioridade passa na frente de quem já esperava', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const at = track(q, [[0, 5000], [1, 5000], [1, 5000]]);
+    await vi.advanceTimersByTimeAsync(10);
+    const late = track(q, [[0, 5000]]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(at).toEqual([0, 2000, 3000]);
+    expect(late).toEqual([990]);
+  });
+
+  it('desiste na hora se a espera estimada passa do prazo', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const at = track(q, [[0, 2000], [0, 2000], [0, 2000], [0, 2000]]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(at).toEqual([0, undefined, undefined, false]);
+    expect(q.waiting).toBe(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(at).toEqual([0, 1000, 2000, false]);
+  });
+
+  it('com o timer atrasado, quem passou do prazo não recebe a vez', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const start = Date.now();
+    const at = track(q, [[0, 5000], [0, 1000]]);
+    await vi.advanceTimersByTimeAsync(0);
+    // O relógio anda 1100 ms sem os timers rodarem, como num event loop ocupado.
+    vi.setSystemTime(start + 1100);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(at).toEqual([0, false]);
+    expect(q.waiting).toBe(0);
+    expect(await q.acquire(0, 0)).toBe(true);
+  });
+
+  it('quem passou do prazo e o timer ainda não tirou da fila não conta na espera', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const start = Date.now();
+    void q.acquire(0, 5000);
+    const late = q.acquire(0, 1000);
+    vi.setSystemTime(start + 1100);
+    // Sem o vencido na conta, a vez está livre agora.
+    expect(await q.acquire(0, 0)).toBe(true);
+    expect(await late).toBe(false);
+  });
+
+  it('quem é empurrado para depois do prazo desiste no prazo e libera a vez', async () => {
+    vi.useFakeTimers();
+    const q = spacingQueue(1000);
+    const at = track(q, [[0, 5000], [1, 1500]]);
+    await vi.advanceTimersByTimeAsync(10);
+    const routes = track(q, [[0, 5000], [0, 5000]]);
+    await vi.advanceTimersByTimeAsync(1490);
+    expect(at).toEqual([0, false]);
+    expect(q.waiting).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(routes).toEqual([990, 1990]);
   });
 });

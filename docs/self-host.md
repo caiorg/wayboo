@@ -100,6 +100,7 @@ O serviço `api` lê o `.env` (`env_file`). Todas as variáveis da API são opci
 | `HOST` | `0.0.0.0` | Interface em que a API escuta. |
 | `AUTH_DEVICE_RATE_LIMIT` | `30` | Requisições a `POST /auth/device` (registro de aparelho) por IP a cada janela. A contagem vem antes da validação, então tentativas com corpo inválido também contam. IPv6 conta pelo /64. Acima do limite, a API responde 429. Com `0`, não há limite. |
 | `AUTH_DEVICE_RATE_WINDOW_MIN` | `60` | Duração da janela do limite, em minutos. |
+| `VALHALLA_MAX_RPS` | `1` com o Valhalla público, sem limite com outro | Chamadas por segundo ao Valhalla, somando todos os pedidos da API. `0` não limita. No self-host, o Compose aponta `VALHALLA_URL` para o Valhalla da stack, então não há limite. Com o servidor público, a API só sobe com um valor acima de `0` e até `1` (ver [Valhalla público da FOSSGIS](#valhalla-público-da-fossgis)). |
 
 O `docker-compose.yml` fixa `PORT`, `DB_PATH`, `VALHALLA_URL`, `PHOTON_URL`, `MAP_STYLE_URL`, `MAP_STYLE_DARK_URL` e `TRUST_PROXY`, porque o gateway e os volumes dependem delas. O valor dessas no `.env` não tem efeito. O serviço `map-assets` recebe só `PUBLIC_URL` e grava em `MAP_DIR` (padrão `/srv/map`, o volume `map`). Os padrões dessas variáveis, válidos para a API fora do Compose, estão no `.env.example`.
 
@@ -237,6 +238,7 @@ O código vale uma vez: a API o apaga do banco na mesma transação que cria o p
 | --- | --- | --- | --- |
 | `liveTrafficMinUsers` | `LIVE_TRAFFIC_MIN_USERS` (`3`) | `2` a `100` | Mínimo de usuários distintos num trecho para o trânsito ao vivo dele valer |
 | `liveWindowMin` | `15` | `5` a `15` minutos | Janela do trânsito ao vivo. As medidas mais antigas que ela saem do banco na leitura seguinte |
+| `valhallaQueueWaitS` | `5` | `1` a `10` segundos | Espera máxima de um `/route` na fila do Valhalla. Só vale com `VALHALLA_MAX_RPS` ativo (ver [Valhalla público da FOSSGIS](#valhalla-público-da-fossgis)) |
 
 O valor gravado vale na próxima requisição. O app mostra o valor efetivo, o padrão e um botão para voltar ao padrão. A API recusa com 400 qualquer valor fora dos limites. Um valor fora deles posto direto no banco é ignorado, e vale o padrão. O piso de `2` usuários também está em `aggregateLive` (`packages/core`), e quem consulta nunca entra na contagem. O teto de 15 minutos da janela é o prazo de `live_obs` descrito em [`docs/privacidade.md`](privacidade.md).
 
@@ -324,6 +326,19 @@ railway up --service api --detach
 O próximo merge que tocar nos caminhos acima substitui esse deploy.
 
 O build `preview` do app lê a URL da API da variável `EXPO_PUBLIC_API_URL` do ambiente `preview` do EAS.
+
+### Valhalla público da FOSSGIS
+
+Sem `VALHALLA_URL`, a API usa `valhalla1.openstreetmap.de`, mantido pela FOSSGIS. Os [termos de uso](https://fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen) limitam cada cliente a 1 requisição por segundo e só permitem uso comercial se o serviço não for "a substantial part of an online offering". Cada `/plan` faz um `/route` e, para os limites de velocidade, um `/trace_attributes` por pedaço de até 150 km de cada rota. A decisão da #214 foi manter a API de teste nesse servidor com uma fila de 1 req/s. A migração para um Valhalla próprio, antes de abrir a nuvem ao público ou de cobrar por ela, está na #244.
+
+A fila vale para o processo da API inteiro. Com `VALHALLA_MAX_RPS=1`, ela libera uma chamada por segundo, e o `/route` passa na frente dos `/trace_attributes`:
+
+- Um `/route` que esperaria mais que `valhallaQueueWaitS` (padrão 5 s, ajustável na [área de desenvolvedor](#limites-ajustáveis)) recebe 503 na hora, com `Retry-After`, sem ocupar a vez de ninguém.
+- Um `/trace_attributes` espera até 3 s. Passado esse prazo, o pedaço fica sem limite de velocidade e a rota segue sem ele.
+- No máximo 8 `/trace_attributes` ficam na fila ou em voo. Os excedentes também ficam sem limite.
+- A espera na fila conta no prazo do `/plan`. O `/route` tem até 20 s a partir da entrada na fila, e os limites de velocidade só entram se terminarem até 23 s. O app desiste do `/plan` em 25 s.
+
+Com a API em mais de um processo ou réplica, cada um tem a própria fila, e o total passa de 1 req/s. Por isso, mantenha a API de teste em uma réplica só.
 
 ### Trânsito ao vivo simulado
 

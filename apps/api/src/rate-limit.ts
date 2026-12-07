@@ -73,3 +73,81 @@ export function fixedWindowLimiter(max: number, windowMs: number) {
     return h.count <= max ? null : Math.ceil((h.resetAt - now) / 1000);
   };
 }
+
+/**
+ * Fila que libera no máximo uma chamada a cada `intervalMs`, somando todos os pedidos do processo. A vez vai para a
+ * menor `priority` e, entre iguais, para quem chegou antes. `acquire` resolve `true` quando a vez chega e `false` se ela
+ * não chegaria em `maxWaitMs`: quem desiste sai da fila e não ocupa a vez de ninguém. Se a espera estimada na entrada já
+ * passa do prazo, resolve `false` na hora.
+ */
+export function spacingQueue(intervalMs: number) {
+  interface Waiter {
+    priority: number;
+    /** Instante (`Date.now()`) depois do qual a vez não vale mais, mesmo com o timer atrasado. */
+    deadline: number;
+    resolve: (ok: boolean) => void;
+    expire: ReturnType<typeof setTimeout>;
+  }
+  const queue: Waiter[] = [];
+  let lastAt = -Infinity;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const leave = (w: Waiter, ok: boolean) => {
+    const i = queue.indexOf(w);
+    if (i >= 0) queue.splice(i, 1);
+    clearTimeout(w.expire);
+    w.resolve(ok);
+  };
+
+  /** Timer atrasado: quem passou do prazo sai sem gastar a vez nem contar na espera dos outros. */
+  const dropExpired = (now: number) => {
+    for (const w of queue.filter((q) => q.deadline < now)) leave(w, false);
+  };
+
+  function drain() {
+    timer = null;
+    const now = Date.now();
+    dropExpired(now);
+    const next = queue[0];
+    if (!next) return;
+    const wait = lastAt + intervalMs - now;
+    if (wait > 0) {
+      timer = setTimeout(drain, wait);
+      return;
+    }
+    lastAt = now;
+    leave(next, true);
+    if (queue.length) timer = setTimeout(drain, intervalMs);
+  }
+
+  return {
+    acquire(priority: number, maxWaitMs: number): Promise<boolean> {
+      const now = Date.now();
+      dropExpired(now);
+      const ahead = queue.filter((w) => w.priority <= priority).length;
+      const wait = Math.max(0, lastAt + intervalMs - now) + ahead * intervalMs;
+      if (wait > maxWaitMs) return Promise.resolve(false);
+      if (wait === 0) {
+        lastAt = now;
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve) => {
+        // A vez e o prazo podem cair no mesmo instante; aí vale a vez, porque a espera não passou do prazo.
+        const expire = () => {
+          const t = Date.now();
+          if (queue[0] !== w || lastAt + intervalMs > t || t > w.deadline) return leave(w, false);
+          if (timer) clearTimeout(timer);
+          drain();
+        };
+        const w: Waiter = { priority, deadline: now + maxWaitMs, resolve, expire: setTimeout(expire, maxWaitMs) };
+        const at = queue.findIndex((q) => q.priority > priority);
+        queue.splice(at < 0 ? queue.length : at, 0, w);
+        timer ??= setTimeout(drain, Math.max(0, lastAt + intervalMs - now));
+      });
+    },
+    /** Chamadas esperando a vez. */
+    get waiting() {
+      return queue.length;
+    },
+  };
+}

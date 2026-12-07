@@ -16,7 +16,9 @@ import {
   type RouteOptions,
   type SpeedLimitSpan,
 } from '@wayboo/core';
+import { valhallaQueueWaitS } from '../admin/settings';
 import { config } from '../config';
+import { spacingQueue } from '../rate-limit';
 import { fetchJson, HttpError } from './http';
 
 /** Dados opcionais da rota que custam chamadas extras ao roteador. */
@@ -69,11 +71,31 @@ const TRACE_CHUNK_M = 150_000;
 const TRACE_CHUNK_POINTS = 10_000;
 
 /**
- * Teto de consultas ao `/trace_attributes` em voo, somando todos os pedidos. Acima dele o pedaço fica
- * sem limite em vez de esperar: o limite é opcional e não pode atrasar nem disputar o `/route`.
+ * Teto de consultas ao `/trace_attributes` em voo ou na fila do limitador, somando todos os pedidos. Acima dele o
+ * pedaço fica sem limite em vez de esperar: o limite é opcional e não pode atrasar nem disputar o `/route`.
  */
 export const MAX_TRACES_IN_FLIGHT = 8;
 let tracesInFlight = 0;
+
+/**
+ * Fila das chamadas ao Valhalla com `VALHALLA_MAX_RPS` ativo (padrão: 1 req/s no servidor público da FOSSGIS). O
+ * `/route` passa na frente dos `/trace_attributes`. Na fila, o `/route` espera até `valhallaQueueWaitS` e depois
+ * responde 503. O `/trace_attributes` espera até `TRACE_MAX_WAIT_MS` e depois o pedaço fica sem limite de velocidade.
+ */
+const queue = config.valhallaMaxRps > 0 ? spacingQueue(1000 / config.valhallaMaxRps) : null;
+const ROUTE_PRIORITY = 0;
+const TRACE_PRIORITY = 1;
+export const TRACE_MAX_WAIT_MS = 3000;
+
+/**
+ * O app desiste do `/plan` em 25 s. Os prazos contam do início de `route`, com a fila incluída: o `/route` tem até
+ * `ROUTE_BUDGET_MS` e os limites de velocidade só entram se terminarem até `PLAN_BUDGET_MS`.
+ */
+const ROUTE_BUDGET_MS = 20_000;
+export const PLAN_BUDGET_MS = 23_000;
+const TRACE_TIMEOUT_MS = 4000;
+/** Menos tempo que isso para a resposta não compensa a consulta. */
+const TRACE_MIN_FETCH_MS = 1000;
 
 /** Mesmos pontos, na mesma ordem, na precisão da polyline (1e-6). */
 const samePoints = (a: Coord[], b: Coord[]) =>
@@ -100,10 +122,12 @@ function traceChunks(shape: Coord[]): [number, number][] {
  * do `/route` não traz limite. Falha ou resposta que não bate com o shape devolve `undefined`: o
  * trecho fica sem limite em vez de mostrar um valor errado.
  */
-async function traceSpeedLimits(shape: Coord[]): Promise<SpeedLimitSpan[] | undefined> {
+async function traceSpeedLimits(shape: Coord[], deadline: number): Promise<SpeedLimitSpan[] | undefined> {
   if (tracesInFlight >= MAX_TRACES_IN_FLIGHT) return undefined;
   tracesInFlight++;
   try {
+    const maxWait = Math.min(TRACE_MAX_WAIT_MS, deadline - Date.now() - TRACE_MIN_FETCH_MS);
+    if (maxWait < 0 || (queue && !(await queue.acquire(TRACE_PRIORITY, maxWait)))) return undefined;
     const res = await fetchJson<ValhallaTraceAttributes>(`${config.valhallaUrl}/trace_attributes`, {
       method: 'POST',
       body: JSON.stringify({
@@ -114,8 +138,7 @@ async function traceSpeedLimits(shape: Coord[]): Promise<SpeedLimitSpan[] | unde
         filters: { action: 'include', attributes: ['edge.speed_limit', 'edge.begin_shape_index', 'edge.end_shape_index', 'shape'] },
       }),
       headers: { 'content-type': 'application/json' },
-      // Curto: roda depois do `/route` e o app desiste do `/plan` em 25 s.
-      timeoutMs: 4000,
+      timeoutMs: Math.min(TRACE_TIMEOUT_MS, deadline - Date.now()),
     });
     // Os índices das arestas só valem se o shape devolvido for o enviado, ponto a ponto.
     if (typeof res.shape !== 'string' || !samePoints(decodePolyline(res.shape, 6), shape)) return undefined;
@@ -128,10 +151,10 @@ async function traceSpeedLimits(shape: Coord[]): Promise<SpeedLimitSpan[] | unde
 }
 
 /** Limites de uma perna, nos índices do shape dela. `undefined` se nenhum pedaço respondeu. */
-async function legSpeedLimits(encoded: string): Promise<SpeedLimitSpan[] | undefined> {
+async function legSpeedLimits(encoded: string, deadline: number): Promise<SpeedLimitSpan[] | undefined> {
   const shape = decodePolyline(encoded, 6);
   const chunks = traceChunks(shape);
-  const results = await Promise.all(chunks.map(([a, b]) => traceSpeedLimits(shape.slice(a, b + 1))));
+  const results = await Promise.all(chunks.map(([a, b]) => traceSpeedLimits(shape.slice(a, b + 1), deadline)));
   if (results.every((r) => r === undefined)) return undefined;
   const spans: SpeedLimitSpan[] = [];
   results.forEach((r, i) => r && appendSpeedLimits(spans, r, chunks[i]![0]));
@@ -195,6 +218,7 @@ function toRoute(trip: ValhallaTrip, speedLimits: (SpeedLimitSpan[] | undefined)
 export const valhalla: RoutingProvider = {
   name: 'valhalla',
   async route(locations, options, alternatives, extras = {}) {
+    const start = Date.now();
     const body = {
       locations: locations.map((l, i) => ({ lat: l.lat, lon: l.lon, type: i === 0 || i === locations.length - 1 ? 'break' : 'break_through' })),
       costing: 'auto',
@@ -213,18 +237,24 @@ export const valhalla: RoutingProvider = {
       // Faixas por manobra (Valhalla 3.6.0 ou mais novo).
       turn_lanes: true,
     };
+    if (queue) {
+      const waitS = valhallaQueueWaitS();
+      if (!(await queue.acquire(ROUTE_PRIORITY, waitS * 1000))) {
+        throw new HttpError(503, 'Muitos pedidos de rota ao mesmo tempo. Tente de novo em alguns segundos.', { 'retry-after': String(waitS) });
+      }
+    }
     try {
       const res = await fetchJson<ValhallaResponse>(`${config.valhallaUrl}/route`, {
         method: 'POST',
         body: JSON.stringify(body),
         headers: { 'content-type': 'application/json' },
-        timeoutMs: 20000,
+        timeoutMs: start + ROUTE_BUDGET_MS - Date.now(),
       });
       const trips = [res.trip, ...(res.alternates ?? []).map((a) => a.trip)];
       const limits =
         extras.speedLimits === false
           ? []
-          : await Promise.all(trips.map((t) => Promise.all(t.legs.map((l) => legSpeedLimits(l.shape)))));
+          : await Promise.all(trips.map((t) => Promise.all(t.legs.map((l) => legSpeedLimits(l.shape, start + PLAN_BUDGET_MS)))));
       return trips.map((t, i) => toRoute(t, limits[i]));
     } catch (e) {
       if (e instanceof HttpError && e.status === 400) {

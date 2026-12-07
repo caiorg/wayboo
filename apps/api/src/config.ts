@@ -102,6 +102,21 @@ const rateLimitEnv = parseEnv(RateLimitEnv);
 const HolidayEnv = z.object({ REGIONAL_HOLIDAYS: optionalText.pipe(z.enum(['on', 'off']).optional()) });
 const holidayEnv = parseEnv(HolidayEnv);
 
+/** Servidores públicos da FOSSGIS. Os termos limitam cada cliente a 1 req/s (docs/self-host.md). */
+const PUBLIC_VALHALLA_HOSTS = ['valhalla1.openstreetmap.de', 'valhalla2.openstreetmap.de'];
+/** `VALHALLA_MAX_RPS` vazio: 1 no servidor público, sem limite (0) em outro. */
+const ValhallaEnv = z.object({
+  VALHALLA_URL: optionalText.pipe(z.url({ protocol: /^https?$/ }).optional()),
+  VALHALLA_MAX_RPS: optionalText.pipe(z.coerce.number<string>().finite().nonnegative().optional()),
+});
+const valhallaEnv = parseEnv(ValhallaEnv);
+const valhallaUrl = (valhallaEnv.VALHALLA_URL ?? 'https://valhalla1.openstreetmap.de').replace(/\/$/, '');
+const valhallaPublic = PUBLIC_VALHALLA_HOSTS.includes(new URL(valhallaUrl).hostname);
+const valhallaMaxRps = valhallaEnv.VALHALLA_MAX_RPS ?? (valhallaPublic ? 1 : 0);
+if (valhallaPublic && (valhallaMaxRps === 0 || valhallaMaxRps > 1)) {
+  throw new Error('VALHALLA_MAX_RPS precisa ser maior que 0 e no máximo 1 com o Valhalla público da FOSSGIS, que aceita 1 req/s.');
+}
+
 export type AiProviderName = 'anthropic' | 'openai' | 'ollama' | 'openrouter' | 'none';
 
 const PROVIDERS: readonly AiProviderName[] = ['anthropic', 'openai', 'ollama', 'openrouter', 'none'];
@@ -141,7 +156,9 @@ export const config = {
   host: env.HOST ?? '0.0.0.0',
   dbPath: env.DB_PATH ?? 'wayboo.db',
   userAgent: env.USER_AGENT ?? 'Wayboo/0.1 (+https://github.com/caiorg/wayboo)',
-  valhallaUrl: (env.VALHALLA_URL ?? 'https://valhalla1.openstreetmap.de').replace(/\/$/, ''),
+  valhallaUrl,
+  /** Teto de chamadas por segundo ao Valhalla, somando todos os pedidos do processo. 0 não limita. */
+  valhallaMaxRps,
   photonUrl: (env.PHOTON_URL ?? 'https://photon.komoot.io').replace(/\/$/, ''),
   openMeteoUrl: (env.OPEN_METEO_URL ?? 'https://api.open-meteo.com').replace(/\/$/, ''),
   mapStyles: mapEnv.MAP_STYLE_URL ? { light: mapEnv.MAP_STYLE_URL, dark: mapEnv.MAP_STYLE_DARK_URL ?? mapEnv.MAP_STYLE_URL } : null,
