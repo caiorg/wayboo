@@ -295,10 +295,11 @@ async function request<T>(method: Method, path: string, body?: unknown, timeoutM
 /** Corpo de `api.pair`; `pairingInFlight` guarda a promessa inteira, inclusive a troca da credencial. */
 async function pairIn(baseUrl: string, code: string): Promise<{ userId: string }> {
   await hydrated();
-  // Com um registro em curso, o token atual viraria um usuário no servidor depois do pareamento, sem aparelho que o use.
-  await registering.get(baseUrl)?.token.catch(() => {});
   // Saída ou dados apagados durante a chamada: a conclusão atrasada não desfaz a troca de identidade.
   const localId = useSettings.getState().userId;
+  // Com um registro em curso, o token atual viraria um usuário no servidor depois do pareamento, sem aparelho que o use.
+  await registering.get(baseUrl)?.token.catch(() => {});
+  if (useSettings.getState().userId !== localId) throw identityReset();
   const key = `${baseUrl} ${code}`;
   if (pairingAttempt?.key !== key) pairingAttempt = { key, token: newToken() };
   const { token } = pairingAttempt;
@@ -498,6 +499,8 @@ export const api = {
    */
   pair: async (code: string) => {
     const baseUrl = currentUrl();
+    // Um pareamento por vez: um segundo que falhasse tiraria o primeiro do mapa, e um 401 deixaria de esperá-lo.
+    if (pairingInFlight.has(baseUrl)) throw new ApiError(0, 'Já há um pareamento em andamento. Espere terminar.');
     const run = pairIn(baseUrl, code);
     pairingInFlight.set(baseUrl, run);
     try {

@@ -514,6 +514,46 @@ describe('pareamento', () => {
     expect(useSettings.getState().credentials[url]).toBeUndefined();
   });
 
+  it('dados apagados enquanto o pareamento espera o registro: não pareia', async () => {
+    const server = fakeServer();
+    vi.stubGlobal('fetch', server.fetch);
+    const { api } = await import('../src/lib/api');
+    const { normalizeApiUrl, useSettings } = await import('../src/lib/store');
+    const url = normalizeApiUrl(useSettings.getState().apiUrl);
+    const other = crypto.randomUUID();
+    server.addDevice(other);
+
+    const registration = server.hold('POST /auth/device');
+    const first = api.privacy().catch((e: unknown) => e);
+    await registration.arrived;
+    const pairing = api.pair(server.issueCode(other));
+    // O pareamento chega à espera do registro.
+    await new Promise((r) => setTimeout(r, 0));
+    // `DELETE /me` concluído enquanto o registro não respondeu.
+    useSettings.getState().resetIdentity(url);
+    const afterDelete = useSettings.getState().userId;
+    registration.release();
+
+    await expect(pairing).rejects.toThrow(/apagados durante a chamada/);
+    await first;
+    expect(server.pairBodies).toEqual([]);
+    expect(useSettings.getState().userId).toBe(afterDelete);
+    expect(useSettings.getState().credentials[url]?.userId).not.toBe(other);
+  });
+
+  it('recusa um segundo pareamento enquanto o primeiro não terminou', async () => {
+    const { api, server, useSettings, url, other } = await setup();
+    const held = server.hold('POST /auth/pair');
+    const first = api.pair(server.issueCode(other));
+    await held.arrived;
+
+    await expect(api.pair('WAYB-9999')).rejects.toThrow(/em andamento/);
+    held.release();
+    await expect(first).resolves.toEqual({ userId: other });
+    expect(server.pairBodies).toHaveLength(1);
+    expect(useSettings.getState().credentials[url]!.userId).toBe(other);
+  });
+
   it('401 durante o pareamento espera o pareamento e não registra um usuário novo por cima', async () => {
     const { api, server, useSettings, url, before, other } = await setup();
     // Com outro aparelho na conta antiga, o servidor só revoga o token deste.
