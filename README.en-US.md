@@ -165,6 +165,8 @@ Wayboo is free software under the [AGPL-3.0](LICENSE). If you run a modified ver
 >
 > There is no pricing, plan or date.
 
+The governance behind these commitments is in [`GOVERNANCE.md`](GOVERNANCE.md), in Portuguese.
+
 ## Getting started
 
 ### Development
@@ -261,7 +263,9 @@ Map data and search come from OpenStreetMap, with styles from OpenFreeMap, route
 
 ## Contributing
 
-Open an [issue](https://github.com/caiorg/wayboo/issues) for a bug or a proposal. Before you open a pull request, run what CI runs:
+Open an [issue](https://github.com/caiorg/wayboo/issues) for a bug or a proposal. [`CONTRIBUTING.md`](CONTRIBUTING.md) walks through a pull request and the DCO. [`GOVERNANCE.md`](GOVERNANCE.md) covers the license of contributions and who makes decisions. Both are in Portuguese.
+
+Before you open a pull request, run what CI runs:
 
 ```sh
 bun run typecheck
@@ -271,6 +275,7 @@ cd apps/mobile && bunx expo export --platform web
 ```
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/) with the package as scope, for example `fix(mobile): ...` or `feat(api): ...`. The project writes commit messages and PR titles in Portuguese.
+- Sign off every commit with `git commit -s`. The project uses the DCO, not a CLA, and the `DCO` check fails the pull request if any commit lacks a `Signed-off-by` line with the author's email.
 - CodeRabbit reviews every pull request, in Portuguese. In `apps/api` it checks whether location data is collected, logged or kept beyond what's needed. In `packages/core/src/learning` it checks the statistics of the ETA model.
 - UI text and documentation are in Portuguese.
 - For pull requests opened from a branch in this repository, each item in the `## Pendências` section of the description becomes an issue on merge. The format is defined in [`.github/scripts/pendencias.ts`](.github/scripts/pendencias.ts).
