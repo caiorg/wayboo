@@ -135,7 +135,7 @@ O fluxo de alertas (`GET /alerts`, `POST /alerts` e `POST /alerts/:id/vote`) foi
 - Fastify: a API atual (`apps/api/src/server.ts`) com banco novo, rodando direto no macOS.
 - Os dois atendem em `127.0.0.1`. O encaminhamento de porta da VM pesa pouco: `GET /version` do Convex teve p50 de 0,38 ms contra 0,32 ms do `GET /health` do Fastify.
 - Carga: 2.000 alertas espalhados pela cidade de São Paulo antes da medição, depois 300 gravações e 300 leituras de uma janela de cerca de 10 km (em média 125 alertas por resposta). Requisições em série, um cliente.
-- Duas rodadas, cada uma com contêiner, volume e banco novos. A rodada 1 rodou com `docker stats` amostrando a cada 2 s em paralelo. A rodada 2 rodou sem essa amostragem, depois das correções do review no script (prazo de 5 s por entrega, descarte de rodadas em que o `report` confirma um alerta já existente e checagem de status HTTP). Na rodada 2, nenhuma entrega estourou o prazo e nenhuma rodada foi descartada, então as correções não mudariam a rodada 1. A diferença entre as duas é variação da máquina.
+- Duas rodadas, cada uma com contêiner, volume e banco novos. A rodada 1 rodou com `docker stats` amostrando a cada 2 s em paralelo. A rodada 2 rodou sem essa amostragem, depois das correções do review no script (prazo de 5 s por entrega, descarte de rodadas em que o `report` confirma um alerta já existente e checagem de status HTTP). Na rodada 2, nenhuma entrega estourou o prazo e nenhuma rodada foi descartada. Não há registro equivalente da rodada 1, então as rodadas ficam separadas. A hipótese para a diferença é a variação da máquina e a amostragem do `docker stats`, mas ela não foi verificada.
 
 ### Latência
 

@@ -9,6 +9,8 @@ const API_URL = process.env.API_URL ?? 'http://127.0.0.1:8799';
 const N = Number(process.env.N ?? 300);
 const SEED = Number(process.env.SEED ?? 2000);
 const REACTIVE = Number(process.env.REACTIVE ?? 50);
+/** Prazo de cada rodada da assinatura, da chamada da mutation até a entrega. */
+const DEADLINE_MS = 5_000;
 const api = anyApi;
 
 // Caixa de São Paulo; a consulta usa uma janela de ~10 km, como a tela do mapa.
@@ -62,6 +64,8 @@ async function benchConvex() {
     let created: string | null = null;
     let done!: () => void;
     const got = new Promise<void>((r) => (done = r));
+    // O prazo conta desde `t0`, com a mutation dentro dele.
+    const timeout = setTimeout(() => done(), DEADLINE_MS);
     // A entrega pode chegar antes de a mutation responder; o `seen.has` abaixo cobre esse caso.
     onRows = (ids) => {
       if (created && ids.has(created)) done();
@@ -70,18 +74,20 @@ async function benchConvex() {
     const res = (await writer.mutation(api.alerts.report, { userId: `w-${push.length}-${skipped}`, type: 'accident', ...p })) as { id: string };
     // Confirmou um alerta que já existia: não há entrega nova para medir.
     if (before.has(res.id)) {
+      clearTimeout(timeout);
       onRows = null;
       skipped++;
       continue;
     }
     created = res.id;
     if (seen.has(created)) done();
-    const timeout = setTimeout(() => done(), 5_000);
     await got;
     clearTimeout(timeout);
     onRows = null;
-    if (!seen.has(created)) throw new Error(`alerta ${created} não chegou ao assinante em 5 s (caixa com mais de 500 alertas?)`);
-    push.push(performance.now() - t0);
+    const elapsed = performance.now() - t0;
+    if (!seen.has(created) || elapsed > DEADLINE_MS)
+      throw new Error(`alerta ${created} não chegou ao assinante em ${DEADLINE_MS / 1000} s (caixa com mais de 500 alertas?)`);
+    push.push(elapsed);
   }
   if (skipped) console.log(`  ${skipped} rodadas descartadas: o report confirmou um alerta existente`);
   stats('Convex reativo (mutation→assinante)', push);
