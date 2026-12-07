@@ -6,6 +6,7 @@ import { saveActiveTrip } from '../src/lib/activeTrip';
 import { pickVoice, resumeNavigation, startNavigation, stopNavigation, toggleMute, useNavSession, type VoiceInfo } from '../src/lib/navigation';
 import { useLocationStore } from '../src/lib/location';
 import { startBackgroundLocation, stopBackgroundLocation } from '../src/lib/backgroundLocation';
+import { askNotificationPermission } from '../src/lib/notificationPermission';
 import { api, ApiError } from '../src/lib/api';
 import { useSettings } from '../src/lib/store';
 import { activateVoiceAudio, deactivateVoiceAudio } from '../src/lib/voiceAudioSession';
@@ -112,6 +113,7 @@ vi.mock('../src/lib/backgroundLocation', () => ({
   startBackgroundLocation: vi.fn(async () => true),
   stopBackgroundLocation: vi.fn(async () => {}),
 }));
+vi.mock('../src/lib/notificationPermission', () => ({ askNotificationPermission: vi.fn(async () => {}) }));
 
 // Uns 1 km para leste, e a rota do recálculo, que começa ao norte, onde o carro saiu da rota.
 const R0: [number, number][] = [
@@ -531,6 +533,34 @@ describe('navegação com a tela bloqueada', () => {
     expect(s.error).toBe('Com a tela bloqueada, a navegação pausa neste aparelho.');
   });
 
+  it('no Iniciar, pede a permissão de notificações antes de ligar o serviço em primeiro plano', async () => {
+    const order: string[] = [];
+    vi.mocked(askNotificationPermission).mockImplementationOnce(async () => void order.push('permissão'));
+    startBg.mockImplementationOnce(async () => (order.push('serviço'), true));
+    await startNavigation(plan, 0, false);
+    await settle();
+    expect(order).toEqual(['permissão', 'serviço']);
+  });
+
+  it('sem serviço em primeiro plano (simulação, chave desligada), não pede a permissão', async () => {
+    await startNavigation(plan, 0, true);
+    await stopNavigation();
+    useSettings.setState({ backgroundNav: false });
+    await startNavigation(plan, 0, false);
+    await settle();
+    expect(askNotificationPermission).not.toHaveBeenCalled();
+  });
+
+  it('encerrar durante o pedido não liga o GPS em segundo plano', async () => {
+    let answer!: () => void;
+    vi.mocked(askNotificationPermission).mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+    await startNavigation(plan, 0, false);
+    await stopNavigation();
+    answer();
+    await settle();
+    expect(startBg).not.toHaveBeenCalled();
+  });
+
   it('a recusa que chega depois de encerrar não vira aviso na próxima sessão', async () => {
     let resolve!: (ok: boolean) => void;
     startBg.mockReturnValueOnce(new Promise((r) => (resolve = r)));
@@ -724,6 +754,10 @@ describe('navegação sem rede', () => {
     expect(s).toMatchObject({ status: 'navigating', tripId: 't9', simulated: false });
     expect(s.route).toEqual(plan.routes[0]!.route);
     expect(api.startTrip).not.toHaveBeenCalled();
+    // A retomada acontece ao abrir o app, sem toque em Iniciar: nada de pedido de permissão.
+    await settle();
+    expect(startBackgroundLocation).toHaveBeenCalledWith('Av. Paulista, 1000');
+    expect(askNotificationPermission).not.toHaveBeenCalled();
     await stopNavigation();
     expect(api.samples).toHaveBeenCalledWith('t9', [sample]);
     expect(api.finishTrip).toHaveBeenCalledWith('t9');
