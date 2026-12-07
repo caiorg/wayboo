@@ -104,7 +104,9 @@ O serviço `api` lê o `.env` (`env_file`). Todas as variáveis da API são opci
 
 O `docker-compose.yml` fixa `PORT`, `DB_PATH`, `VALHALLA_URL`, `PHOTON_URL`, `MAP_STYLE_URL`, `MAP_STYLE_DARK_URL` e `TRUST_PROXY`, porque o gateway e os volumes dependem delas. O valor dessas no `.env` não tem efeito. O serviço `map-assets` recebe só `PUBLIC_URL` e grava em `MAP_DIR` (padrão `/srv/map`, o volume `map`). Os padrões dessas variáveis, válidos para a API fora do Compose, estão no `.env.example`.
 
-O limite de registro usa o IP que o gateway repassa em `X-Forwarded-For`. O Compose fixa `TRUST_PROXY=uniquelocal`, e o Caddy descarta o cabeçalho enviado pelo cliente.
+O pareamento de aparelhos (Ajustes > Aparelhos conectados) tem limites fixos, sem variável: 10 tentativas de usar código por IP e 300 no total a cada 15 minutos, e 10 códigos gerados por usuário no mesmo prazo. O limite total corta varredura vinda de muitos IPs e, se alguém o esgotar, bloqueia o pareamento de todos até a janela virar. O que guarda e como trata os dados do aparelho novo está em [privacidade.md](privacidade.md#segundo-aparelho).
+
+Os limites de registro e de pareamento usam o IP que o gateway repassa em `X-Forwarded-For`. O Compose fixa `TRUST_PROXY=uniquelocal`, e o Caddy descarta o cabeçalho enviado pelo cliente.
 
 Com outro proxy na frente do Caddy, por exemplo com `GATEWAY_BIND=127.0.0.1` e o TLS terminado fora, todo cliente chega com o IP desse proxy e divide o mesmo limite. Para corrigir:
 
@@ -311,7 +313,7 @@ O volume monta com dono root. O entrypoint da imagem sobe como root, passa a pas
 
 O plano Free põe a API para dormir depois de alguns minutos sem tráfego. A primeira requisição depois disso demora alguns segundos.
 
-O limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora) conta por IP do cliente. A borda do Railway passa por um nó de POP antes do proxy da região, e só depois chega à API, vinda de `100.64.0.0/10`. Ela reescreve os cabeçalhos e descarta o que o cliente mandou: `X-Forwarded-For` fica `<cliente>, <nó do POP>` e `X-Real-IP` fica `<cliente>`. Com só `TRUST_PROXY`, o Fastify pega o último IP não confiável do `X-Forwarded-For`, que é o nó do POP, e todos os clientes atendidos pelo mesmo POP dividem o balde. Por isso o serviço também define `CLIENT_IP_HEADER=x-real-ip`. Não confie no IP de um POP: os nós mudam, e a lista ficaria desatualizada sem aviso.
+O limite de `POST /auth/device` (`AUTH_DEVICE_RATE_LIMIT`, 30 por hora) conta por IP do cliente, como o de `POST /auth/pair`. A borda do Railway passa por um nó de POP antes do proxy da região, e só depois chega à API, vinda de `100.64.0.0/10`. Ela reescreve os cabeçalhos e descarta o que o cliente mandou: `X-Forwarded-For` fica `<cliente>, <nó do POP>` e `X-Real-IP` fica `<cliente>`. Com só `TRUST_PROXY`, o Fastify pega o último IP não confiável do `X-Forwarded-For`, que é o nó do POP, e todos os clientes atendidos pelo mesmo POP dividem o balde. Por isso o serviço também define `CLIENT_IP_HEADER=x-real-ip`. Não confie no IP de um POP: os nós mudam, e a lista ficaria desatualizada sem aviso.
 
 Para conferir, registre aparelhos de duas redes diferentes e veja que só uma delas recebe 429 ao estourar o limite. Um `X-Real-IP` ou `X-Forwarded-For` forjado na requisição não troca o balde.
 
